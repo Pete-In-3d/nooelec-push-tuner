@@ -15,7 +15,9 @@ import com.nooelec.pushtuner.MainActivity;
 import com.nooelec.pushtuner.R;
 
 /**
- * Keeps SDR audio alive in the background when the Samsung S25 Ultra screen turns off.
+ * Keeps SDR audio alive when the Samsung S25 Ultra screen turns off.
+ * Uses a monochrome vector small icon and cleanly stops itself if Android 15
+ * disallows foreground promotion, preventing ForegroundServiceDidNotStartInTimeException.
  */
 public final class RadioForegroundService extends Service {
     private static final String CHANNEL_ID = "nooelec_sdr_playback";
@@ -32,6 +34,7 @@ public final class RadioForegroundService extends Service {
                 context.startService(intent);
             }
         } catch (Throwable ignored) {
+            // Android 14/15 may disallow FGS start while a system USB dialog is above the Activity.
         }
     }
 
@@ -56,7 +59,9 @@ public final class RadioForegroundService extends Service {
             } else {
                 startForeground(NOTIF_ID, notif);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            stopSelf();
+            return START_NOT_STICKY;
         }
         return START_NOT_STICKY;
     }
@@ -89,7 +94,7 @@ public final class RadioForegroundService extends Service {
         return builder
                 .setContentTitle("Nooelec Push Tuner")
                 .setContentText(text)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_notif_radio)
                 .setContentIntent(pi)
                 .setOngoing(true)
                 .build();

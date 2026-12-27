@@ -3,9 +3,12 @@ package com.nooelec.pushtuner;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
@@ -14,44 +17,62 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
+import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.GridLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import com.nooelec.pushtuner.audio.RadioEngine;
 import com.nooelec.pushtuner.audio.RadioForegroundService;
+import com.nooelec.pushtuner.decoders.DecodedTextMessage;
+import com.nooelec.pushtuner.decoders.SstvDecoder;
+import com.nooelec.pushtuner.decoders.UtilityMeterDecoder;
 import com.nooelec.pushtuner.driver.AndroidUsbTransport;
 import com.nooelec.pushtuner.driver.KnownRtlDevices;
 import com.nooelec.pushtuner.driver.Rtl2832Device;
 import com.nooelec.pushtuner.driver.Rtl2832Source;
 import com.nooelec.pushtuner.driver.RtlTcpSource;
 import com.nooelec.pushtuner.driver.SimulatedSdrSource;
+import com.nooelec.pushtuner.model.AntennaAdvisor;
 import com.nooelec.pushtuner.model.DemodMode;
 import com.nooelec.pushtuner.model.PresetBank;
 import com.nooelec.pushtuner.model.PresetChannel;
 import com.nooelec.pushtuner.model.PresetStore;
+import com.nooelec.pushtuner.ui.AntennaGuideView;
 import com.nooelec.pushtuner.ui.DirectKeypadDialog;
+import com.nooelec.pushtuner.ui.GallerySaver;
 import com.nooelec.pushtuner.ui.PresetEditDialog;
+import com.nooelec.pushtuner.ui.RadioImageView;
 import com.nooelec.pushtuner.ui.SettingsDialog;
 import com.nooelec.pushtuner.ui.SignalMeterView;
 import com.nooelec.pushtuner.ui.SpectrumView;
 import com.nooelec.pushtuner.ui.UiHelpers;
+import com.nooelec.pushtuner.ui.WaterfallView;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * Push-button SDR tuner engineered for the Nooelec NESDR SMArt v5 (RTL2832U + R820T2)
- * on the Samsung Galaxy S25 Ultra.
+ * Nooelec Push Tuner v2.0 for Samsung Galaxy S25 Ultra & Nooelec NESDR SMArt v5.
+ * Combines giant push-button tuning with live Sound (WFM/NFM/AM/SSB), Text (RDS/APRS/POCSAG/CW),
+ * Imagery (SSTV/HF WEFAX/APT/Waterfall), 900 MHz Utility Meter Finder, and live Antenna Renderings.
  */
 public final class MainActivity extends Activity implements RadioEngine.TelemetryListener {
 
@@ -60,6 +81,27 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
             1_000L, 5_000L, 12_500L, 25_000L, 100_000L, 200_000L, 1_000_000L
     };
 
+    private static final int TAB_TUNER   = 0;
+    private static final int TAB_TEXT    = 1;
+    private static final int TAB_IMAGE   = 2;
+    private static final int TAB_METERS  = 3;
+    private static final int TAB_ANTENNA = 4;
+
+    private static final class MeterTrack {
+        UtilityMeterDecoder.MeterReading latest;
+        long firstConsumption;
+        int packetCount;
+        float bestRssiDb;
+        boolean pinned;
+
+        MeterTrack(UtilityMeterDecoder.MeterReading first) {
+            this.latest = first;
+            this.firstConsumption = first.consumption;
+            this.packetCount = 1;
+            this.bestRssiDb = first.rssiDb;
+        }
+    }
+
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final RadioEngine engine = new RadioEngine();
 
@@ -67,6 +109,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
     private UsbManager usbManager;
     private List<PresetBank> banks = new ArrayList<>();
 
+    private int activeTab = TAB_TUNER;
     private int activeBankIndex = 0;
     private long currentFreqHz = 101_100_000L;
     private DemodMode currentMode = DemodMode.WFM;
@@ -80,31 +123,68 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
     private boolean showSpectrum = true;
     private String rtlTcpHost = "127.0.0.1";
     private int rtlTcpPort = 1234;
-    private boolean isHardwareConnected = false;
 
-    // UI references
+    private volatile boolean isHardwareConnected = false;
+    private volatile boolean isActivityResumed = false;
+
+    // Text & Meter runtime caches
+    private final List<DecodedTextMessage> textMessages = new ArrayList<>();
+    private final Map<Long, MeterTrack> discoveredMeters = new LinkedHashMap<>();
+    private String meterFilterDigits = "";
+
+    // Header & Spectrum views
     private TextView statusPill;
     private TextView modePill;
     private TextView freqDisplay;
     private TextView unitDisplay;
     private TextView subInfoDisplay;
     private TextView rfPathBadge;
+    private TextView antennaQuickChip;
     private TextView signalDbText;
     private TextView squelchStateBadge;
     private SignalMeterView signalMeter;
     private SpectrumView spectrumView;
-    private LinearLayout bankStrip;
-    private GridLayout presetGrid;
-    private LinearLayout stepStrip;
-    private TextView muteBtn;
-    private TextView seekDownBtn;
-    private TextView seekUpBtn;
-    private TextView squelchLabel;
-    private SeekBar squelchSeek;
 
+    // Workspace tabs & panels
+    private final List<TextView> tabButtons = new ArrayList<>();
+    private final View[] tabPanels = new View[5];
+
+    // Tuner tab views
+    private GridLayout presetGrid;
     private final List<TextView> bankPills = new ArrayList<>();
     private final List<TextView> stepPills = new ArrayList<>();
     private final List<LinearLayout> presetCards = new ArrayList<>();
+
+    // Text tab views
+    private TextView rdsStationTv;
+    private TextView rdsRadioTextTv;
+    private LinearLayout textLogContainer;
+    private final List<TextView> textModePills = new ArrayList<>();
+
+    // Image tab views
+    private RadioImageView radioImageView;
+    private WaterfallView waterfallView;
+    private TextView imageStatusTv;
+    private LinearLayout sstvSubBar;
+    private LinearLayout wefaxSubBar;
+    private final List<TextView> imageModePills = new ArrayList<>();
+
+    // Meters tab views
+    private TextView meterScanToggleBtn;
+    private TextView meterSummaryTv;
+    private LinearLayout meterListContainer;
+
+    // Antenna tab views
+    private AntennaGuideView antennaGuideView;
+    private TextView antennaTitleTv;
+    private TextView antennaLengthTv;
+    private TextView antennaOrientTv;
+    private TextView antennaPlacementTv;
+
+    // Bottom deck views
+    private TextView muteBtn;
+    private TextView squelchLabel;
+    private SeekBar squelchSeek;
 
     // Press-and-hold step auto-repeat
     private int repeatDirection = 0;
@@ -121,6 +201,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
             String action = intent.getAction();
             if (ACTION_USB_PERMISSION.equals(action)) {
                 UsbDevice device = getUsbDeviceFromIntent(intent);
@@ -129,7 +210,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
                     openRtlUsbDevice(device);
                 } else {
                     Toast.makeText(context, "USB permission denied — running Demo RF mode", Toast.LENGTH_SHORT).show();
-                    startDemoMode();
+                    startDemoModeAsync();
                 }
             } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
                 UsbDevice device = getUsbDeviceFromIntent(intent);
@@ -141,7 +222,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
                 if (KnownRtlDevices.isRtlSdr(device) && isHardwareConnected) {
                     isHardwareConnected = false;
                     Toast.makeText(context, "Nooelec RTL-SDR disconnected", Toast.LENGTH_SHORT).show();
-                    startDemoMode();
+                    startDemoModeAsync();
                 }
             }
         }
@@ -166,14 +247,27 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         engine.tune(currentFreqHz);
 
         refreshAllUi();
+        selectTab(TAB_TUNER);
 
-        // Auto-connect if a Nooelec RTL-SDR is already plugged in, else start Demo RF so UI is live
         UsbDevice attached = findConnectedRtlDevice(getIntent());
         if (attached != null) {
             connectUsbOrRequestPermission(attached);
         } else {
-            startDemoMode();
+            startDemoModeAsync();
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        isActivityResumed = true;
+        updateForegroundService();
+    }
+
+    @Override
+    protected void onPause() {
+        isActivityResumed = false;
+        super.onPause();
     }
 
     @Override
@@ -264,7 +358,6 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
             openRtlUsbDevice(device);
         } else {
             Intent permIntent = new Intent(ACTION_USB_PERMISSION);
-            // Android 14+ requires explicit package on FLAG_MUTABLE PendingIntents
             permIntent.setPackage(getPackageName());
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -294,7 +387,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
                 isHardwareConnected = false;
                 mainHandler.post(() -> {
                     Toast.makeText(this, "USB open failed: " + t.getMessage(), Toast.LENGTH_LONG).show();
-                    startDemoMode();
+                    startDemoModeAsync();
                 });
             }
         }, "UsbOpenThread").start();
@@ -316,16 +409,16 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
                 isHardwareConnected = false;
                 mainHandler.post(() -> {
                     Toast.makeText(this, "RTL-TCP failed: " + t.getMessage(), Toast.LENGTH_LONG).show();
-                    startDemoMode();
+                    startDemoModeAsync();
                 });
             }
         }, "TcpOpenThread").start();
     }
 
-    private void startDemoMode() {
+    private void startDemoModeAsync() {
         isHardwareConnected = false;
-        engine.start(new SimulatedSdrSource());
         RadioForegroundService.stop(this);
+        new Thread(() -> engine.start(new SimulatedSdrSource()), "DemoStartThread").start();
     }
 
     // ==================== UI CONSTRUCTION ====================
@@ -335,9 +428,8 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(UiHelpers.BG_ROOT);
 
-        // Edge-to-edge safe insets for Samsung Galaxy S25 Ultra status + navigation gesture bars
-        int baseSide = UiHelpers.dp(this, 12);
-        root.setPadding(baseSide, UiHelpers.dp(this, 10), baseSide, UiHelpers.dp(this, 10));
+        int baseSide = UiHelpers.dp(this, 11);
+        root.setPadding(baseSide, UiHelpers.dp(this, 8), baseSide, UiHelpers.dp(this, 8));
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             int top = insets.getSystemWindowInsetTop();
             int bottom = insets.getSystemWindowInsetBottom();
@@ -346,30 +438,39 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
                 top = sys.top;
                 bottom = sys.bottom;
             }
-            v.setPadding(baseSide, top + UiHelpers.dp(this, 6), baseSide, bottom + UiHelpers.dp(this, 8));
+            v.setPadding(baseSide, top + UiHelpers.dp(this, 5), baseSide, bottom + UiHelpers.dp(this, 6));
             return insets;
         });
 
-        // 1. Top Status & Mode Bar
+        // 1. Top Status + Mode + Settings Bar
         root.addView(buildTopBar());
 
-        // 2. Hero Frequency Display + S-Meter + Mini-Spectrum Card
+        // 2. Compact Frequency Hero Card + S-Meter + Clickable Antenna Chip
         root.addView(buildTunerDisplayCard());
 
-        // 3. Band Selector Strip
-        root.addView(buildBandSelector());
+        // 3. 5-Tab Mode Switcher: TUNER | TEXT | IMAGE | METERS | ANTENNA
+        root.addView(buildWorkspaceTabBar());
 
-        // 4. Giant 3x4 Push-Button Preset Grid (fills main viewport!)
-        presetGrid = new GridLayout(this);
-        presetGrid.setColumnCount(3);
-        presetGrid.setRowCount(4);
-        LinearLayout.LayoutParams gridLp = new LinearLayout.LayoutParams(
+        // 4. Center Workspace Container (holds the active tab panel)
+        FrameLayout workspace = new FrameLayout(this);
+        LinearLayout.LayoutParams wsLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        gridLp.topMargin = UiHelpers.dp(this, 6);
-        gridLp.bottomMargin = UiHelpers.dp(this, 6);
-        root.addView(presetGrid, gridLp);
+        wsLp.topMargin = UiHelpers.dp(this, 6);
+        wsLp.bottomMargin = UiHelpers.dp(this, 6);
+        root.addView(workspace, wsLp);
 
-        // 5. Step Size Strip + Big Push-Button Step/Seek Deck + Squelch/Mute/Keypad Bar
+        tabPanels[TAB_TUNER]   = buildTunerPanel();
+        tabPanels[TAB_TEXT]    = buildTextPanel();
+        tabPanels[TAB_IMAGE]   = buildImagePanel();
+        tabPanels[TAB_METERS]  = buildMetersPanel();
+        tabPanels[TAB_ANTENNA] = buildAntennaPanel();
+
+        for (View panel : tabPanels) {
+            workspace.addView(panel, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        }
+
+        // 5. Persistent Bottom Thumb-Zone Push-Button Control Deck
         root.addView(buildBottomControlDeck());
 
         setContentView(root);
@@ -381,19 +482,19 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         bar.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = UiHelpers.dp(this, 6);
+        lp.bottomMargin = UiHelpers.dp(this, 5);
         bar.setLayoutParams(lp);
 
         statusPill = new TextView(this);
         statusPill.setText("● CONNECT USB");
         statusPill.setTextColor(UiHelpers.ACCENT_AMBER);
-        statusPill.setTextSize(12f);
+        statusPill.setTextSize(11.5f);
         statusPill.setTypeface(Typeface.DEFAULT_BOLD);
         statusPill.setSingleLine(true);
         statusPill.setBackground(UiHelpers.tactileButton(
-                this, UiHelpers.BG_SURFACE, UiHelpers.BORDER_SUBTLE, 0x3300E5FF, 20, 1));
-        int hPad = UiHelpers.dp(this, 12);
-        int vPad = UiHelpers.dp(this, 7);
+                this, UiHelpers.BG_SURFACE, UiHelpers.BORDER_SUBTLE, 0x3300E5FF, 18, 1));
+        int hPad = UiHelpers.dp(this, 10);
+        int vPad = UiHelpers.dp(this, 6);
         statusPill.setPadding(hPad, vPad, hPad, vPad);
         statusPill.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -401,7 +502,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
             if (dev != null) {
                 connectUsbOrRequestPermission(dev);
             } else {
-                Toast.makeText(this, "No RTL-SDR found — plug in Nooelec NESDR v5 via USB-C OTG", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Plug in Nooelec NESDR SMArt v5 via USB-C OTG adapter", Toast.LENGTH_LONG).show();
             }
         });
         bar.addView(statusPill, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -409,31 +510,31 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         modePill = new TextView(this);
         modePill.setText("WFM");
         modePill.setTextColor(UiHelpers.ACCENT_CYAN);
-        modePill.setTextSize(13f);
+        modePill.setTextSize(12.5f);
         modePill.setTypeface(Typeface.DEFAULT_BOLD);
         modePill.setGravity(Gravity.CENTER);
         modePill.setBackground(UiHelpers.tactileButton(
-                this, UiHelpers.BG_CARD_ACTIVE, UiHelpers.ACCENT_CYAN, 0x4400E5FF, 20, 1.3f));
-        modePill.setPadding(UiHelpers.dp(this, 14), vPad, UiHelpers.dp(this, 14), vPad);
+                this, UiHelpers.BG_CARD_ACTIVE, UiHelpers.ACCENT_CYAN, 0x4400E5FF, 18, 1.2f));
+        modePill.setPadding(UiHelpers.dp(this, 12), vPad, UiHelpers.dp(this, 12), vPad);
         modePill.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             setMode(currentMode.next());
         });
         LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        modeLp.leftMargin = UiHelpers.dp(this, 8);
+        modeLp.leftMargin = UiHelpers.dp(this, 6);
         bar.addView(modePill, modeLp);
 
         TextView settingsBtn = new TextView(this);
         settingsBtn.setText("⚙");
         settingsBtn.setTextColor(UiHelpers.TEXT_PRIMARY);
-        settingsBtn.setTextSize(18f);
+        settingsBtn.setTextSize(17f);
         settingsBtn.setGravity(Gravity.CENTER);
         settingsBtn.setBackground(UiHelpers.tactileButton(
-                this, UiHelpers.BG_SURFACE, UiHelpers.BORDER_SUBTLE, 0x33FFFFFF, 20, 1));
+                this, UiHelpers.BG_SURFACE, UiHelpers.BORDER_SUBTLE, 0x33FFFFFF, 18, 1));
         LinearLayout.LayoutParams setLp = new LinearLayout.LayoutParams(
-                UiHelpers.dp(this, 40), UiHelpers.dp(this, 36));
-        setLp.leftMargin = UiHelpers.dp(this, 8);
+                UiHelpers.dp(this, 36), UiHelpers.dp(this, 33));
+        setLp.leftMargin = UiHelpers.dp(this, 6);
         settingsBtn.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             openSettingsDialog();
@@ -447,14 +548,18 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(UiHelpers.roundedCard(
-                this, UiHelpers.BG_SURFACE, UiHelpers.BORDER_SUBTLE, 18, 1.2f));
-        int pad = UiHelpers.dp(this, 12);
-        card.setPadding(pad, UiHelpers.dp(this, 10), pad, UiHelpers.dp(this, 10));
+                this, UiHelpers.BG_SURFACE, UiHelpers.BORDER_SUBTLE, 16, 1.2f));
+        int pad = UiHelpers.dp(this, 10);
+        card.setPadding(pad, UiHelpers.dp(this, 8), pad, UiHelpers.dp(this, 8));
 
-        // Frequency readout row (tappable to open giant keypad!)
+        // Frequency readout row + RF path badge
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
         LinearLayout freqRow = new LinearLayout(this);
         freqRow.setOrientation(LinearLayout.HORIZONTAL);
-        freqRow.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        freqRow.setGravity(Gravity.BOTTOM);
         freqRow.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             openKeypad();
@@ -463,7 +568,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         freqDisplay = new TextView(this);
         freqDisplay.setText("101.100");
         freqDisplay.setTextColor(UiHelpers.ACCENT_CYAN);
-        freqDisplay.setTextSize(42f);
+        freqDisplay.setTextSize(34f);
         freqDisplay.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         freqDisplay.setIncludeFontPadding(false);
         freqRow.addView(freqDisplay);
@@ -471,72 +576,120 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         unitDisplay = new TextView(this);
         unitDisplay.setText(" MHz");
         unitDisplay.setTextColor(UiHelpers.TEXT_SECONDARY);
-        unitDisplay.setTextSize(17f);
+        unitDisplay.setTextSize(15f);
         unitDisplay.setTypeface(Typeface.DEFAULT_BOLD);
         freqRow.addView(unitDisplay);
-        card.addView(freqRow);
-
-        // Info + RF Path row
-        LinearLayout infoRow = new LinearLayout(this);
-        infoRow.setOrientation(LinearLayout.HORIZONTAL);
-        infoRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        infoLp.topMargin = UiHelpers.dp(this, 2);
-        infoRow.setLayoutParams(infoLp);
-
-        subInfoDisplay = new TextView(this);
-        subInfoDisplay.setText("Tap frequency for keypad • Hold any button to save");
-        subInfoDisplay.setTextColor(UiHelpers.TEXT_SECONDARY);
-        subInfoDisplay.setTextSize(11f);
-        subInfoDisplay.setSingleLine(true);
-        infoRow.addView(subInfoDisplay, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        topRow.addView(freqRow, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         rfPathBadge = new TextView(this);
         rfPathBadge.setText("R820T2");
         rfPathBadge.setTextColor(UiHelpers.ACCENT_CYAN);
         rfPathBadge.setTextSize(10f);
         rfPathBadge.setTypeface(Typeface.DEFAULT_BOLD);
-        rfPathBadge.setPadding(UiHelpers.dp(this, 6), UiHelpers.dp(this, 2), UiHelpers.dp(this, 6), UiHelpers.dp(this, 2));
+        rfPathBadge.setPadding(UiHelpers.dp(this, 6), UiHelpers.dp(this, 3), UiHelpers.dp(this, 6), UiHelpers.dp(this, 3));
         rfPathBadge.setBackground(UiHelpers.roundedCard(this, UiHelpers.BG_ROOT, UiHelpers.BORDER_SUBTLE, 6, 1));
-        infoRow.addView(rfPathBadge);
-        card.addView(infoRow);
+        topRow.addView(rfPathBadge);
+        card.addView(topRow);
 
-        // S-Meter + dBFS + Squelch open/closed badge
+        // Live recommended antenna length quick chip (tap to open full Antenna Blueprint Rendering!)
+        antennaQuickChip = new TextView(this);
+        antennaQuickChip.setText("📡 Telescopic • 16.9\" (43.0 cm)");
+        antennaQuickChip.setTextColor(UiHelpers.ACCENT_AMBER);
+        antennaQuickChip.setTextSize(11f);
+        antennaQuickChip.setTypeface(Typeface.DEFAULT_BOLD);
+        antennaQuickChip.setSingleLine(true);
+        antennaQuickChip.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            selectTab(TAB_ANTENNA);
+        });
+        LinearLayout.LayoutParams antLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        antLp.topMargin = UiHelpers.dp(this, 2);
+        card.addView(antennaQuickChip, antLp);
+
+        subInfoDisplay = new TextView(this);
+        subInfoDisplay.setText("Tap frequency for keypad • Hold preset to save");
+        subInfoDisplay.setTextColor(UiHelpers.TEXT_SECONDARY);
+        subInfoDisplay.setTextSize(10.5f);
+        subInfoDisplay.setSingleLine(true);
+        card.addView(subInfoDisplay);
+
+        // S-Meter + dBFS + SQL badge
         LinearLayout meterRow = new LinearLayout(this);
         meterRow.setOrientation(LinearLayout.HORIZONTAL);
         meterRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        mLp.topMargin = UiHelpers.dp(this, 8);
+        mLp.topMargin = UiHelpers.dp(this, 5);
         meterRow.setLayoutParams(mLp);
 
         signalMeter = new SignalMeterView(this);
-        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(0, UiHelpers.dp(this, 16), 1f);
-        barLp.rightMargin = UiHelpers.dp(this, 8);
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(0, UiHelpers.dp(this, 13), 1f);
+        barLp.rightMargin = UiHelpers.dp(this, 6);
         meterRow.addView(signalMeter, barLp);
 
         signalDbText = new TextView(this);
         signalDbText.setText("-90 dB");
         signalDbText.setTextColor(UiHelpers.TEXT_SECONDARY);
-        signalDbText.setTextSize(11f);
+        signalDbText.setTextSize(10.5f);
         signalDbText.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         meterRow.addView(signalDbText);
 
         squelchStateBadge = new TextView(this);
         squelchStateBadge.setText("SQL");
         squelchStateBadge.setTextColor(UiHelpers.TEXT_MUTED);
-        squelchStateBadge.setTextSize(10f);
+        squelchStateBadge.setTextSize(9.5f);
         squelchStateBadge.setTypeface(Typeface.DEFAULT_BOLD);
-        squelchStateBadge.setPadding(UiHelpers.dp(this, 6), UiHelpers.dp(this, 2), UiHelpers.dp(this, 6), UiHelpers.dp(this, 2));
-        squelchStateBadge.setBackground(UiHelpers.roundedCard(this, UiHelpers.BG_ROOT, UiHelpers.BORDER_SUBTLE, 6, 1));
+        squelchStateBadge.setPadding(UiHelpers.dp(this, 5), UiHelpers.dp(this, 2), UiHelpers.dp(this, 5), UiHelpers.dp(this, 2));
+        squelchStateBadge.setBackground(UiHelpers.roundedCard(this, UiHelpers.BG_ROOT, UiHelpers.BORDER_SUBTLE, 5, 1));
         LinearLayout.LayoutParams sqBLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        sqBLp.leftMargin = UiHelpers.dp(this, 6);
+        sqBLp.leftMargin = UiHelpers.dp(this, 5);
         meterRow.addView(squelchStateBadge, sqBLp);
         card.addView(meterRow);
 
-        // Compact Live RF Mini-Spectrum
+        return card;
+    }
+
+    private View buildWorkspaceTabBar() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = UiHelpers.dp(this, 6);
+        row.setLayoutParams(lp);
+
+        String[] labels = {"🎛 TUNER", "💬 TEXT", "🖼 IMAGE", "⚡ METERS", "📡 ANT"};
+        tabButtons.clear();
+        for (int i = 0; i < labels.length; i++) {
+            final int tabIdx = i;
+            TextView tv = new TextView(this);
+            tv.setText(labels[i]);
+            tv.setTextSize(11f);
+            tv.setTypeface(Typeface.DEFAULT_BOLD);
+            tv.setGravity(Gravity.CENTER);
+            tv.setSingleLine(true);
+            int vp = UiHelpers.dp(this, 8);
+            tv.setPadding(UiHelpers.dp(this, 4), vp, UiHelpers.dp(this, 4), vp);
+            tv.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                selectTab(tabIdx);
+            });
+            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            int m = UiHelpers.dp(this, 2);
+            tLp.setMargins(m, 0, m, 0);
+            row.addView(tv, tLp);
+            tabButtons.add(tv);
+        }
+        return row;
+    }
+
+    // ---- TAB 0: PUSH-BUTTON TUNER PANEL ----
+    private View buildTunerPanel() {
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+
+        // Compact live RF Mini-Spectrum
         spectrumView = new SpectrumView(this);
         spectrumView.setOnFrequencyOffsetSelected(deltaHz -> {
             spectrumView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -544,23 +697,15 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
             tuneTo(snapped, currentMode, currentStepHz);
         });
         LinearLayout.LayoutParams specLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this, 78));
-        specLp.topMargin = UiHelpers.dp(this, 8);
-        card.addView(spectrumView, specLp);
+                LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this, 62));
+        specLp.bottomMargin = UiHelpers.dp(this, 6);
+        container.addView(spectrumView, specLp);
         spectrumView.setVisibility(showSpectrum ? View.VISIBLE : View.GONE);
 
-        return card;
-    }
-
-    private View buildBandSelector() {
+        // Band Selector Strip
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        scLp.topMargin = UiHelpers.dp(this, 8);
-        scroll.setLayoutParams(scLp);
-
-        bankStrip = new LinearLayout(this);
+        LinearLayout bankStrip = new LinearLayout(this);
         bankStrip.setOrientation(LinearLayout.HORIZONTAL);
         scroll.addView(bankStrip);
 
@@ -570,11 +715,11 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
             PresetBank bank = banks.get(i);
             TextView pill = new TextView(this);
             pill.setText(bank.shortName);
-            pill.setTextSize(13f);
+            pill.setTextSize(12f);
             pill.setTypeface(Typeface.DEFAULT_BOLD);
             pill.setGravity(Gravity.CENTER);
-            int hp = UiHelpers.dp(this, 14);
-            int vp = UiHelpers.dp(this, 9);
+            int hp = UiHelpers.dp(this, 12);
+            int vp = UiHelpers.dp(this, 7);
             pill.setPadding(hp, vp, hp, vp);
             pill.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -582,99 +727,398 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
             });
             LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            pLp.rightMargin = UiHelpers.dp(this, 6);
+            pLp.rightMargin = UiHelpers.dp(this, 5);
             bankStrip.addView(pill, pLp);
             bankPills.add(pill);
         }
-        return scroll;
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        scLp.bottomMargin = UiHelpers.dp(this, 5);
+        container.addView(scroll, scLp);
+
+        // Giant 3x4 Push-Button Preset Grid
+        presetGrid = new GridLayout(this);
+        presetGrid.setColumnCount(3);
+        presetGrid.setRowCount(4);
+        container.addView(presetGrid, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        return container;
     }
 
-    private void rebuildPresetButtons() {
-        presetGrid.removeAllViews();
-        presetCards.clear();
+    // ---- TAB 1: LIVE TEXT DECODER PANEL (RDS / APRS / POCSAG / MORSE CW) ----
+    private View buildTextPanel() {
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
 
-        PresetBank bank = banks.get(activeBankIndex);
-        int margin = UiHelpers.dp(this, 4);
-
-        for (int i = 0; i < bank.channels.size(); i++) {
-            final int slotIdx = i;
-            PresetChannel ch = bank.channels.get(i);
-
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setGravity(Gravity.CENTER);
-            int pad = UiHelpers.dp(this, 6);
-            card.setPadding(pad, pad, pad, pad);
-
-            TextView labelTv = new TextView(this);
-            labelTv.setText(ch.label);
-            labelTv.setTextColor(UiHelpers.TEXT_PRIMARY);
-            labelTv.setTextSize(13f);
-            labelTv.setTypeface(Typeface.DEFAULT_BOLD);
-            labelTv.setSingleLine(true);
-            labelTv.setGravity(Gravity.CENTER);
-            card.addView(labelTv);
-
-            TextView freqTv = new TextView(this);
-            freqTv.setText(PresetChannel.formatFrequency(ch.freqHz));
-            freqTv.setTextColor(UiHelpers.ACCENT_CYAN);
-            freqTv.setTextSize(16f);
-            freqTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-            freqTv.setSingleLine(true);
-            freqTv.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            fLp.topMargin = UiHelpers.dp(this, 2);
-            card.addView(freqTv, fLp);
-
-            TextView modeTv = new TextView(this);
-            modeTv.setText(ch.mode.shortLabel);
-            modeTv.setTextColor(UiHelpers.TEXT_MUTED);
-            modeTv.setTextSize(10f);
-            modeTv.setTypeface(Typeface.DEFAULT_BOLD);
-            modeTv.setGravity(Gravity.CENTER);
-            card.addView(modeTv);
-
-            card.setOnClickListener(v -> {
+        // Decoder mode selector + Copy / Clear
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        textModePills.clear();
+        for (RadioEngine.TextDecoderMode mode : RadioEngine.TextDecoderMode.values()) {
+            TextView pill = new TextView(this);
+            pill.setText(mode.label);
+            pill.setTextSize(10.5f);
+            pill.setTypeface(Typeface.DEFAULT_BOLD);
+            pill.setGravity(Gravity.CENTER);
+            pill.setPadding(UiHelpers.dp(this, 8), UiHelpers.dp(this, 6), UiHelpers.dp(this, 8), UiHelpers.dp(this, 6));
+            pill.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                tuneTo(ch.freqHz, ch.mode, ch.stepHz);
+                engine.setTextDecoderMode(mode);
+                updateTextModePills();
             });
-
-            card.setOnLongClickListener(v -> {
-                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                PresetEditDialog.show(this, ch, currentFreqHz, currentMode, currentStepHz, updated -> {
-                    bank.channels.set(slotIdx, updated);
-                    store.saveBanks(banks);
-                    rebuildPresetButtons();
-                    updatePresetHighlights();
-                });
-                return true;
-            });
-
-            GridLayout.LayoutParams glp = new GridLayout.LayoutParams();
-            glp.width = 0;
-            glp.height = 0;
-            glp.columnSpec = GridLayout.spec(i % 3, 1f);
-            glp.rowSpec = GridLayout.spec(i / 3, 1f);
-            glp.setMargins(margin, margin, margin, margin);
-            presetGrid.addView(card, glp);
-            presetCards.add(card);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(UiHelpers.dp(this, 2), 0, UiHelpers.dp(this, 2), 0);
+            topRow.addView(pill, lp);
+            textModePills.add(pill);
         }
-        updatePresetHighlights();
+        container.addView(topRow);
+
+        // Live FM RDS Banner Card
+        LinearLayout rdsCard = new LinearLayout(this);
+        rdsCard.setOrientation(LinearLayout.VERTICAL);
+        rdsCard.setBackground(UiHelpers.roundedCard(this, UiHelpers.BG_CARD, UiHelpers.BORDER_SUBTLE, 12, 1));
+        int p = UiHelpers.dp(this, 10);
+        rdsCard.setPadding(p, UiHelpers.dp(this, 8), p, UiHelpers.dp(this, 8));
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rLp.topMargin = UiHelpers.dp(this, 6);
+        rLp.bottomMargin = UiHelpers.dp(this, 6);
+
+        rdsStationTv = new TextView(this);
+        rdsStationTv.setText("FM RDS: Waiting for broadcast FM station (88–108 MHz)...");
+        rdsStationTv.setTextColor(UiHelpers.ACCENT_CYAN);
+        rdsStationTv.setTextSize(13f);
+        rdsStationTv.setTypeface(Typeface.DEFAULT_BOLD);
+        rdsCard.addView(rdsStationTv);
+
+        rdsRadioTextTv = new TextView(this);
+        rdsRadioTextTv.setText("Tune any FM station for live song/artist text, or 144.390 MHz NFM for APRS packets.");
+        rdsRadioTextTv.setTextColor(UiHelpers.TEXT_SECONDARY);
+        rdsRadioTextTv.setTextSize(12f);
+        rdsCard.addView(rdsRadioTextTv);
+        container.addView(rdsCard, rLp);
+
+        // Quick jump buttons + Copy / Clear
+        LinearLayout quickRow = new LinearLayout(this);
+        quickRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView qAprs = makeMiniChip("APRS 144.390", UiHelpers.ACCENT_GREEN);
+        qAprs.setOnClickListener(v -> {
+            engine.setTextDecoderMode(RadioEngine.TextDecoderMode.APRS);
+            updateTextModePills();
+            tuneTo(144_390_000L, DemodMode.NFM, 5_000L);
+        });
+        TextView qRds = makeMiniChip("FM RDS 101.1", UiHelpers.ACCENT_CYAN);
+        qRds.setOnClickListener(v -> {
+            engine.setTextDecoderMode(RadioEngine.TextDecoderMode.RDS);
+            updateTextModePills();
+            tuneTo(101_100_000L, DemodMode.WFM, 200_000L);
+        });
+        TextView copyBtn = makeMiniChip("COPY", UiHelpers.TEXT_PRIMARY);
+        copyBtn.setOnClickListener(v -> copyTextFeedToClipboard());
+        TextView clearBtn = makeMiniChip("CLEAR", UiHelpers.ACCENT_AMBER);
+        clearBtn.setOnClickListener(v -> {
+            textMessages.clear();
+            renderTextLog();
+        });
+        quickRow.addView(qAprs, chipLp());
+        quickRow.addView(qRds, chipLp());
+        quickRow.addView(copyBtn, chipLp());
+        quickRow.addView(clearBtn, chipLp());
+        LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        qLp.bottomMargin = UiHelpers.dp(this, 6);
+        container.addView(quickRow, qLp);
+
+        // Scrolling Decoded Radio Text Feed
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackground(UiHelpers.roundedCard(this, UiHelpers.BG_SURFACE, UiHelpers.BORDER_SUBTLE, 12, 1));
+        textLogContainer = new LinearLayout(this);
+        textLogContainer.setOrientation(LinearLayout.VERTICAL);
+        textLogContainer.setPadding(p, p, p, p);
+        scroll.addView(textLogContainer);
+        container.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        updateTextModePills();
+        renderTextLog();
+        return container;
+    }
+
+    // ---- TAB 2: LIVE RADIO IMAGERY PANEL (SSTV / HF WEFAX / APT / WATERFALL) ----
+    private View buildImagePanel() {
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+
+        // Image mode switcher pills
+        LinearLayout modeRow = new LinearLayout(this);
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        imageModePills.clear();
+        for (RadioEngine.ImageDecoderMode mode : RadioEngine.ImageDecoderMode.values()) {
+            TextView pill = new TextView(this);
+            pill.setText(mode.label);
+            pill.setTextSize(11f);
+            pill.setTypeface(Typeface.DEFAULT_BOLD);
+            pill.setGravity(Gravity.CENTER);
+            pill.setPadding(UiHelpers.dp(this, 6), UiHelpers.dp(this, 7), UiHelpers.dp(this, 6), UiHelpers.dp(this, 7));
+            pill.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                setImageMode(mode);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(UiHelpers.dp(this, 2), 0, UiHelpers.dp(this, 2), 0);
+            modeRow.addView(pill, lp);
+            imageModePills.add(pill);
+        }
+        container.addView(modeRow);
+
+        // Sub-bar for SSTV (quick tune ISS 145.800 + mode select)
+        sstvSubBar = new LinearLayout(this);
+        sstvSubBar.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = UiHelpers.dp(this, 5);
+        TextView issBtn = makeMiniChip("🛰 ISS 145.800", UiHelpers.ACCENT_CYAN);
+        issBtn.setOnClickListener(v -> tuneTo(145_800_000L, DemodMode.NFM, 5_000L));
+        TextView hfSstvBtn = makeMiniChip("20m 14.230", UiHelpers.ACCENT_AMBER);
+        hfSstvBtn.setOnClickListener(v -> tuneTo(14_230_000L, DemodMode.USB, 1_000L));
+        TextView m1Btn = makeMiniChip("M1", UiHelpers.TEXT_PRIMARY);
+        m1Btn.setOnClickListener(v -> engine.setSstvManualMode(SstvDecoder.Mode.MARTIN_M1, true));
+        TextView pdBtn = makeMiniChip("PD120", UiHelpers.TEXT_PRIMARY);
+        pdBtn.setOnClickListener(v -> engine.setSstvManualMode(SstvDecoder.Mode.PD120, true));
+        TextView r36Btn = makeMiniChip("R36", UiHelpers.TEXT_PRIMARY);
+        r36Btn.setOnClickListener(v -> engine.setSstvManualMode(SstvDecoder.Mode.ROBOT_36, true));
+        sstvSubBar.addView(issBtn, chipLp());
+        sstvSubBar.addView(hfSstvBtn, chipLp());
+        sstvSubBar.addView(m1Btn, chipLp());
+        sstvSubBar.addView(pdBtn, chipLp());
+        sstvSubBar.addView(r36Btn, chipLp());
+        container.addView(sstvSubBar, subLp);
+
+        // Sub-bar for HF WEFAX (quick USCG frequencies + phase align nudge)
+        wefaxSubBar = new LinearLayout(this);
+        wefaxSubBar.setOrientation(LinearLayout.HORIZONTAL);
+        TextView nmc8Btn = makeMiniChip("NMC 8.682", UiHelpers.ACCENT_CYAN);
+        nmc8Btn.setOnClickListener(v -> tuneTo(8_682_000L, DemodMode.USB, 1_000L));
+        TextView nmf9Btn = makeMiniChip("NMF 9.110", UiHelpers.ACCENT_CYAN);
+        nmf9Btn.setOnClickListener(v -> tuneTo(9_110_000L, DemodMode.USB, 1_000L));
+        TextView phaseLeft = makeMiniChip("◀ PHASE", UiHelpers.ACCENT_AMBER);
+        phaseLeft.setOnClickListener(v -> engine.nudgeWefaxPhase(-1200));
+        TextView phaseRight = makeMiniChip("PHASE ▶", UiHelpers.ACCENT_AMBER);
+        phaseRight.setOnClickListener(v -> engine.nudgeWefaxPhase(+1200));
+        wefaxSubBar.addView(nmc8Btn, chipLp());
+        wefaxSubBar.addView(nmf9Btn, chipLp());
+        wefaxSubBar.addView(phaseLeft, chipLp());
+        wefaxSubBar.addView(phaseRight, chipLp());
+        container.addView(wefaxSubBar, subLp);
+
+        // Live Image / Waterfall Display Canvas
+        FrameLayout canvasHost = new FrameLayout(this);
+        canvasHost.setBackground(UiHelpers.roundedCard(this, 0xFF0A0F18, UiHelpers.BORDER_SUBTLE, 12, 1.2f));
+        int cPad = UiHelpers.dp(this, 3);
+        canvasHost.setPadding(cPad, cPad, cPad, cPad);
+        LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        chLp.topMargin = UiHelpers.dp(this, 5);
+        chLp.bottomMargin = UiHelpers.dp(this, 5);
+
+        radioImageView = new RadioImageView(this);
+        waterfallView = new WaterfallView(this);
+        waterfallView.setOnFrequencyOffsetSelected(deltaHz -> {
+            long snapped = Math.round((currentFreqHz + deltaHz) / (double) currentStepHz) * currentStepHz;
+            tuneTo(snapped, currentMode, currentStepHz);
+        });
+        canvasHost.addView(radioImageView);
+        canvasHost.addView(waterfallView);
+        container.addView(canvasHost, chLp);
+
+        // Status + Save PNG to Gallery + Clear Row
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        imageStatusTv = new TextView(this);
+        imageStatusTv.setText("SSTV Ready • Auto VIS Detect");
+        imageStatusTv.setTextColor(UiHelpers.TEXT_SECONDARY);
+        imageStatusTv.setTextSize(11f);
+        imageStatusTv.setSingleLine(true);
+        actionRow.addView(imageStatusTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView clearImgBtn = makeMiniChip("CLEAR", UiHelpers.ACCENT_AMBER);
+        clearImgBtn.setOnClickListener(v -> {
+            engine.resetActiveImage();
+            radioImageView.clear(null);
+            waterfallView.clear();
+        });
+        TextView saveImgBtn = makeMiniChip("💾 SAVE PNG", UiHelpers.ACCENT_GREEN);
+        saveImgBtn.setOnClickListener(v -> saveActiveImageToGallery());
+        actionRow.addView(clearImgBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        svLp.leftMargin = UiHelpers.dp(this, 6);
+        actionRow.addView(saveImgBtn, svLp);
+        container.addView(actionRow);
+
+        setImageMode(RadioEngine.ImageDecoderMode.SSTV);
+        return container;
+    }
+
+    // ---- TAB 3: UTILITY METER BROADCAST FINDER (902-928 MHz ERT SCM) ----
+    private View buildMetersPanel() {
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+
+        // Top action row: AUTO-HOP SCAN + TUNE 912.6 + CLEAR
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        meterScanToggleBtn = makeMiniChip("▶ AUTO-HOP 902–928 MHz", UiHelpers.ACCENT_GREEN);
+        meterScanToggleBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            boolean nextHop = !engine.isMeterAutoHop();
+            if (nextHop && (currentFreqHz < 902_000_000L || currentFreqHz > 928_000_000L)) {
+                tuneTo(912_600_000L, DemodMode.AM, 100_000L);
+            }
+            engine.setMeterScannerActive(true, nextHop);
+            updateMeterScanButton();
+        });
+        TextView tune912Btn = makeMiniChip("912.6 MHz", UiHelpers.ACCENT_CYAN);
+        tune912Btn.setOnClickListener(v -> {
+            engine.setMeterScannerActive(true, false);
+            tuneTo(912_600_000L, DemodMode.AM, 100_000L);
+            updateMeterScanButton();
+        });
+        TextView clearBtn = makeMiniChip("CLEAR", UiHelpers.ACCENT_AMBER);
+        clearBtn.setOnClickListener(v -> {
+            discoveredMeters.clear();
+            renderMeterList();
+        });
+
+        LinearLayout.LayoutParams hopLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.8f);
+        hopLp.rightMargin = UiHelpers.dp(this, 5);
+        topRow.addView(meterScanToggleBtn, hopLp);
+        topRow.addView(tune912Btn, chipLp());
+        topRow.addView(clearBtn, chipLp());
+        container.addView(topRow);
+
+        // "Find My Meter" ID Filter Input
+        EditText idFilterEdit = new EditText(this);
+        idFilterEdit.setHint("Type digits printed on YOUR house meter to highlight it...");
+        idFilterEdit.setHintTextColor(UiHelpers.TEXT_MUTED);
+        idFilterEdit.setTextColor(UiHelpers.TEXT_PRIMARY);
+        idFilterEdit.setTextSize(13f);
+        idFilterEdit.setSingleLine(true);
+        idFilterEdit.setBackground(UiHelpers.roundedCard(this, UiHelpers.BG_SURFACE, UiHelpers.BORDER_SUBTLE, 10, 1));
+        int ePad = UiHelpers.dp(this, 9);
+        idFilterEdit.setPadding(ePad, ePad, ePad, ePad);
+        idFilterEdit.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                meterFilterDigits = s != null ? s.toString().trim() : "";
+                renderMeterList();
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        fLp.topMargin = UiHelpers.dp(this, 5);
+        fLp.bottomMargin = UiHelpers.dp(this, 5);
+        container.addView(idFilterEdit, fLp);
+
+        meterSummaryTv = new TextView(this);
+        meterSummaryTv.setText("Sorted by STRONGEST signal first — your own meter is usually #1 at top!");
+        meterSummaryTv.setTextColor(UiHelpers.ACCENT_AMBER);
+        meterSummaryTv.setTextSize(11f);
+        meterSummaryTv.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sLp.bottomMargin = UiHelpers.dp(this, 4);
+        container.addView(meterSummaryTv, sLp);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackground(UiHelpers.roundedCard(this, UiHelpers.BG_SURFACE, UiHelpers.BORDER_SUBTLE, 12, 1));
+        meterListContainer = new LinearLayout(this);
+        meterListContainer.setOrientation(LinearLayout.VERTICAL);
+        int mPad = UiHelpers.dp(this, 8);
+        meterListContainer.setPadding(mPad, mPad, mPad, mPad);
+        scroll.addView(meterListContainer);
+        container.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        renderMeterList();
+        return container;
+    }
+
+    // ---- TAB 4: LIVE ANTENNA RENDERING & LENGTH GUIDE PANEL ----
+    private View buildAntennaPanel() {
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+
+        antennaGuideView = new AntennaGuideView(this);
+        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.35f);
+        gLp.bottomMargin = UiHelpers.dp(this, 6);
+        container.addView(antennaGuideView, gLp);
+
+        ScrollView infoScroll = new ScrollView(this);
+        infoScroll.setBackground(UiHelpers.roundedCard(this, UiHelpers.BG_SURFACE, UiHelpers.BORDER_SUBTLE, 14, 1));
+        LinearLayout infoBox = new LinearLayout(this);
+        infoBox.setOrientation(LinearLayout.VERTICAL);
+        int p = UiHelpers.dp(this, 12);
+        infoBox.setPadding(p, p, p, p);
+
+        antennaTitleTv = new TextView(this);
+        antennaTitleTv.setTextColor(UiHelpers.ACCENT_CYAN);
+        antennaTitleTv.setTextSize(15f);
+        antennaTitleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        infoBox.addView(antennaTitleTv);
+
+        antennaLengthTv = new TextView(this);
+        antennaLengthTv.setTextColor(UiHelpers.ACCENT_AMBER);
+        antennaLengthTv.setTextSize(13.5f);
+        antennaLengthTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lLp.topMargin = UiHelpers.dp(this, 4);
+        infoBox.addView(antennaLengthTv, lLp);
+
+        antennaOrientTv = new TextView(this);
+        antennaOrientTv.setTextColor(UiHelpers.TEXT_PRIMARY);
+        antennaOrientTv.setTextSize(12.5f);
+        LinearLayout.LayoutParams oLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        oLp.topMargin = UiHelpers.dp(this, 6);
+        infoBox.addView(antennaOrientTv, oLp);
+
+        antennaPlacementTv = new TextView(this);
+        antennaPlacementTv.setTextColor(UiHelpers.TEXT_SECONDARY);
+        antennaPlacementTv.setTextSize(12f);
+        LinearLayout.LayoutParams plLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        plLp.topMargin = UiHelpers.dp(this, 6);
+        infoBox.addView(antennaPlacementTv, plLp);
+
+        infoScroll.addView(infoBox);
+        container.addView(infoScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.85f));
+
+        return container;
     }
 
     private View buildBottomControlDeck() {
         LinearLayout deck = new LinearLayout(this);
         deck.setOrientation(LinearLayout.VERTICAL);
         deck.setBackground(UiHelpers.roundedCard(
-                this, UiHelpers.BG_SURFACE, UiHelpers.BORDER_SUBTLE, 18, 1.2f));
-        int pad = UiHelpers.dp(this, 10);
-        deck.setPadding(pad, UiHelpers.dp(this, 8), pad, UiHelpers.dp(this, 10));
+                this, UiHelpers.BG_SURFACE, UiHelpers.BORDER_SUBTLE, 16, 1.2f));
+        int pad = UiHelpers.dp(this, 8);
+        deck.setPadding(pad, UiHelpers.dp(this, 6), pad, UiHelpers.dp(this, 8));
 
         // Step size selector pills
         HorizontalScrollView stepScroll = new HorizontalScrollView(this);
         stepScroll.setHorizontalScrollBarEnabled(false);
-        stepStrip = new LinearLayout(this);
+        LinearLayout stepStrip = new LinearLayout(this);
         stepStrip.setOrientation(LinearLayout.HORIZONTAL);
         stepScroll.addView(stepStrip);
 
@@ -682,11 +1126,11 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         for (long step : STEP_OPTIONS) {
             TextView pill = new TextView(this);
             pill.setText(PresetChannel.formatStep(step));
-            pill.setTextSize(11.5f);
+            pill.setTextSize(11f);
             pill.setTypeface(Typeface.DEFAULT_BOLD);
             pill.setGravity(Gravity.CENTER);
-            int hp = UiHelpers.dp(this, 11);
-            int vp = UiHelpers.dp(this, 6);
+            int hp = UiHelpers.dp(this, 10);
+            int vp = UiHelpers.dp(this, 5);
             pill.setPadding(hp, vp, hp, vp);
             pill.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -696,7 +1140,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
             });
             LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            pLp.rightMargin = UiHelpers.dp(this, 5);
+            pLp.rightMargin = UiHelpers.dp(this, 4);
             stepStrip.addView(pill, pLp);
             stepPills.add(pill);
         }
@@ -706,23 +1150,23 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         LinearLayout tuneRow = new LinearLayout(this);
         tuneRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this, 58));
-        tLp.topMargin = UiHelpers.dp(this, 8);
+                LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this, 50));
+        tLp.topMargin = UiHelpers.dp(this, 6);
         tuneRow.setLayoutParams(tLp);
 
-        seekDownBtn = makeDeckButton("◀◀\nSEEK", 12f, UiHelpers.BG_CARD, UiHelpers.ACCENT_AMBER);
+        TextView seekDownBtn = makeDeckButton("◀◀\nSEEK", 11f, UiHelpers.BG_CARD, UiHelpers.ACCENT_AMBER);
         seekDownBtn.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             toggleSeek(-1);
         });
 
-        TextView stepDownBtn = makeDeckButton("−", 30f, UiHelpers.BG_CARD_ACTIVE, UiHelpers.ACCENT_CYAN);
+        TextView stepDownBtn = makeDeckButton("−", 28f, UiHelpers.BG_CARD_ACTIVE, UiHelpers.ACCENT_CYAN);
         attachHoldRepeat(stepDownBtn, -1);
 
-        TextView stepUpBtn = makeDeckButton("+", 30f, UiHelpers.BG_CARD_ACTIVE, UiHelpers.ACCENT_CYAN);
+        TextView stepUpBtn = makeDeckButton("+", 28f, UiHelpers.BG_CARD_ACTIVE, UiHelpers.ACCENT_CYAN);
         attachHoldRepeat(stepUpBtn, +1);
 
-        seekUpBtn = makeDeckButton("▶▶\nSEEK", 12f, UiHelpers.BG_CARD, UiHelpers.ACCENT_AMBER);
+        TextView seekUpBtn = makeDeckButton("▶▶\nSEEK", 11f, UiHelpers.BG_CARD, UiHelpers.ACCENT_AMBER);
         seekUpBtn.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             toggleSeek(+1);
@@ -734,47 +1178,46 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         tuneRow.addView(seekUpBtn, deckWeightLp(0.95f));
         deck.addView(tuneRow);
 
-        // Quick Audio Mute + Keypad + Squelch Slider Row
+        // Mute + Keypad + Squelch Row
         LinearLayout audioRow = new LinearLayout(this);
         audioRow.setOrientation(LinearLayout.HORIZONTAL);
         audioRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        aLp.topMargin = UiHelpers.dp(this, 8);
+        aLp.topMargin = UiHelpers.dp(this, 6);
         audioRow.setLayoutParams(aLp);
 
-        muteBtn = makeDeckButton("🔊 ON", 13f, UiHelpers.BG_CARD, UiHelpers.ACCENT_GREEN);
+        muteBtn = makeDeckButton("🔊 ON", 12f, UiHelpers.BG_CARD, UiHelpers.ACCENT_GREEN);
         muteBtn.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-            boolean nextMute = !engine.isMuted();
-            engine.setMuted(nextMute);
+            engine.setMuted(!engine.isMuted());
             updateMuteButton();
         });
         LinearLayout.LayoutParams muteLp = new LinearLayout.LayoutParams(
-                UiHelpers.dp(this, 78), UiHelpers.dp(this, 42));
-        muteLp.rightMargin = UiHelpers.dp(this, 6);
+                UiHelpers.dp(this, 72), UiHelpers.dp(this, 38));
+        muteLp.rightMargin = UiHelpers.dp(this, 5);
         audioRow.addView(muteBtn, muteLp);
 
-        TextView keypadBtn = makeDeckButton("⌨ 123", 13f, UiHelpers.BG_CARD, UiHelpers.TEXT_PRIMARY);
+        TextView keypadBtn = makeDeckButton("⌨ 123", 12f, UiHelpers.BG_CARD, UiHelpers.TEXT_PRIMARY);
         keypadBtn.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             openKeypad();
         });
         LinearLayout.LayoutParams keyLp = new LinearLayout.LayoutParams(
-                UiHelpers.dp(this, 74), UiHelpers.dp(this, 42));
-        keyLp.rightMargin = UiHelpers.dp(this, 8);
+                UiHelpers.dp(this, 68), UiHelpers.dp(this, 38));
+        keyLp.rightMargin = UiHelpers.dp(this, 6);
         audioRow.addView(keypadBtn, keyLp);
 
         LinearLayout sqBox = new LinearLayout(this);
         sqBox.setOrientation(LinearLayout.VERTICAL);
         squelchLabel = new TextView(this);
         squelchLabel.setTextColor(UiHelpers.TEXT_SECONDARY);
-        squelchLabel.setTextSize(10.5f);
+        squelchLabel.setTextSize(10f);
         squelchLabel.setTypeface(Typeface.DEFAULT_BOLD);
         sqBox.addView(squelchLabel);
 
         squelchSeek = new SeekBar(this);
-        squelchSeek.setMax(75); // -100 dB (OFF) to -25 dB
+        squelchSeek.setMax(75);
         squelchSeek.setProgress(Math.max(0, Math.min(75, Math.round(squelchDb + 100f))));
         squelchSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -802,8 +1245,30 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         tv.setTextSize(sp);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setGravity(Gravity.CENTER);
-        tv.setBackground(UiHelpers.tactileButton(this, bg, UiHelpers.BORDER_SUBTLE, 0x4400E5FF, 14, 1.2f));
+        tv.setBackground(UiHelpers.tactileButton(this, bg, UiHelpers.BORDER_SUBTLE, 0x4400E5FF, 12, 1.1f));
         return tv;
+    }
+
+    private TextView makeMiniChip(String text, int accent) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(accent);
+        tv.setTextSize(11f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setSingleLine(true);
+        tv.setBackground(UiHelpers.tactileButton(this, UiHelpers.BG_CARD, UiHelpers.BORDER_SUBTLE, 0x33FFFFFF, 10, 1));
+        int hp = UiHelpers.dp(this, 8);
+        int vp = UiHelpers.dp(this, 7);
+        tv.setPadding(hp, vp, hp, vp);
+        return tv;
+    }
+
+    private LinearLayout.LayoutParams chipLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        int m = UiHelpers.dp(this, 2);
+        lp.setMargins(m, 0, m, 0);
+        return lp;
     }
 
     private LinearLayout.LayoutParams deckWeightLp(float weight) {
@@ -834,7 +1299,82 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         });
     }
 
-    // ==================== ACTIONS & STATE UPDATES ====================
+    // ==================== TAB & TUNING ACTIONS ====================
+
+    private void selectTab(int tabIdx) {
+        activeTab = tabIdx;
+        for (int i = 0; i < tabPanels.length; i++) {
+            tabPanels[i].setVisibility(i == tabIdx ? View.VISIBLE : View.GONE);
+            TextView btn = tabButtons.get(i);
+            boolean sel = (i == tabIdx);
+            btn.setTextColor(sel ? UiHelpers.BG_ROOT : UiHelpers.TEXT_SECONDARY);
+            btn.setBackground(UiHelpers.tactileButton(
+                    this,
+                    sel ? UiHelpers.ACCENT_CYAN : UiHelpers.BG_SURFACE,
+                    sel ? UiHelpers.ACCENT_CYAN : UiHelpers.BORDER_SUBTLE,
+                    0x44FFFFFF, 12, 1));
+        }
+
+        if (tabIdx == TAB_METERS) {
+            engine.setMeterScannerActive(true, engine.isMeterAutoHop());
+            if (currentFreqHz < 900_000_000L || currentFreqHz > 930_000_000L) {
+                tuneTo(912_600_000L, DemodMode.AM, 100_000L);
+            }
+            updateMeterScanButton();
+        } else {
+            engine.setMeterScannerActive(false, false);
+        }
+
+        if (tabIdx == TAB_ANTENNA) {
+            updateAntennaViews();
+        }
+    }
+
+    private void setImageMode(RadioEngine.ImageDecoderMode mode) {
+        engine.setImageDecoderMode(mode);
+        boolean isWf = (mode == RadioEngine.ImageDecoderMode.WATERFALL);
+        waterfallView.setVisibility(isWf ? View.VISIBLE : View.GONE);
+        radioImageView.setVisibility(isWf ? View.GONE : View.VISIBLE);
+        sstvSubBar.setVisibility(mode == RadioEngine.ImageDecoderMode.SSTV ? View.VISIBLE : View.GONE);
+        wefaxSubBar.setVisibility(mode == RadioEngine.ImageDecoderMode.WEFAX ? View.VISIBLE : View.GONE);
+
+        if (mode == RadioEngine.ImageDecoderMode.SSTV) {
+            imageStatusTv.setText("SSTV Ready • Auto VIS (ISS 145.800 NFM / 14.230 USB)");
+        } else if (mode == RadioEngine.ImageDecoderMode.WEFAX) {
+            imageStatusTv.setText("HF WEFAX 120 LPM Ready • Tune USCG 8.682 / 9.110 MHz USB");
+        } else if (mode == RadioEngine.ImageDecoderMode.APT) {
+            imageStatusTv.setText("WX Satellite APT 2400 Hz Ready • 137 MHz NFM");
+        } else {
+            imageStatusTv.setText("Live RF Waterfall Spectrogram (±480 kHz • Tap to tune)");
+        }
+
+        RadioEngine.ImageDecoderMode[] all = RadioEngine.ImageDecoderMode.values();
+        for (int i = 0; i < imageModePills.size() && i < all.length; i++) {
+            boolean sel = (all[i] == mode);
+            TextView pill = imageModePills.get(i);
+            pill.setTextColor(sel ? UiHelpers.ACCENT_CYAN : UiHelpers.TEXT_SECONDARY);
+            pill.setBackground(UiHelpers.tactileButton(
+                    this,
+                    sel ? UiHelpers.BG_CARD_ACTIVE : UiHelpers.BG_SURFACE,
+                    sel ? UiHelpers.ACCENT_CYAN : UiHelpers.BORDER_SUBTLE,
+                    0x3300E5FF, 10, 1));
+        }
+    }
+
+    private void updateTextModePills() {
+        RadioEngine.TextDecoderMode cur = engine.getTextMode();
+        RadioEngine.TextDecoderMode[] all = RadioEngine.TextDecoderMode.values();
+        for (int i = 0; i < textModePills.size() && i < all.length; i++) {
+            boolean sel = (all[i] == cur);
+            TextView pill = textModePills.get(i);
+            pill.setTextColor(sel ? UiHelpers.ACCENT_CYAN : UiHelpers.TEXT_SECONDARY);
+            pill.setBackground(UiHelpers.tactileButton(
+                    this,
+                    sel ? UiHelpers.BG_CARD_ACTIVE : UiHelpers.BG_SURFACE,
+                    sel ? UiHelpers.ACCENT_CYAN : UiHelpers.BORDER_SUBTLE,
+                    0x3300E5FF, 10, 1));
+        }
+    }
 
     private void selectBank(int idx) {
         activeBankIndex = Math.max(0, Math.min(banks.size() - 1, idx));
@@ -845,6 +1385,102 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         rebuildPresetButtons();
     }
 
+    private void rebuildPresetButtons() {
+        presetGrid.removeAllViews();
+        presetCards.clear();
+
+        PresetBank bank = banks.get(activeBankIndex);
+        int margin = UiHelpers.dp(this, 3.5f);
+
+        for (int i = 0; i < bank.channels.size(); i++) {
+            final int slotIdx = i;
+            PresetChannel ch = bank.channels.get(i);
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(Gravity.CENTER);
+            int pad = UiHelpers.dp(this, 5);
+            card.setPadding(pad, pad, pad, pad);
+
+            TextView labelTv = new TextView(this);
+            labelTv.setText(ch.label);
+            labelTv.setTextColor(UiHelpers.TEXT_PRIMARY);
+            labelTv.setTextSize(12.5f);
+            labelTv.setTypeface(Typeface.DEFAULT_BOLD);
+            labelTv.setSingleLine(true);
+            labelTv.setGravity(Gravity.CENTER);
+            card.addView(labelTv);
+
+            TextView freqTv = new TextView(this);
+            freqTv.setText(PresetChannel.formatFrequency(ch.freqHz));
+            freqTv.setTextColor(UiHelpers.ACCENT_CYAN);
+            freqTv.setTextSize(15f);
+            freqTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            freqTv.setSingleLine(true);
+            freqTv.setGravity(Gravity.CENTER);
+            card.addView(freqTv);
+
+            TextView modeTv = new TextView(this);
+            modeTv.setText(ch.mode.shortLabel);
+            modeTv.setTextColor(UiHelpers.TEXT_MUTED);
+            modeTv.setTextSize(9.5f);
+            modeTv.setTypeface(Typeface.DEFAULT_BOLD);
+            modeTv.setGravity(Gravity.CENTER);
+            card.addView(modeTv);
+
+            card.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                tuneTo(ch.freqHz, ch.mode, ch.stepHz);
+                autoConfigureDecoderForPreset(bank.id, ch);
+            });
+
+            card.setOnLongClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                PresetEditDialog.show(this, ch, currentFreqHz, currentMode, currentStepHz, updated -> {
+                    bank.channels.set(slotIdx, updated);
+                    store.saveBanks(banks);
+                    rebuildPresetButtons();
+                    updatePresetHighlights();
+                });
+                return true;
+            });
+
+            GridLayout.LayoutParams glp = new GridLayout.LayoutParams();
+            glp.width = 0;
+            glp.height = 0;
+            glp.columnSpec = GridLayout.spec(i % 3, 1f);
+            glp.rowSpec = GridLayout.spec(i / 3, 1f);
+            glp.setMargins(margin, margin, margin, margin);
+            presetGrid.addView(card, glp);
+            presetCards.add(card);
+        }
+        updatePresetHighlights();
+    }
+
+    private void autoConfigureDecoderForPreset(String bankId, PresetChannel ch) {
+        if ("image".equals(bankId) || ch.label.contains("SSTV") || ch.label.contains("FAX") || ch.label.contains("APT")) {
+            if (ch.label.contains("FAX")) {
+                setImageMode(RadioEngine.ImageDecoderMode.WEFAX);
+            } else if (ch.label.contains("APT")) {
+                setImageMode(RadioEngine.ImageDecoderMode.APT);
+            } else {
+                setImageMode(RadioEngine.ImageDecoderMode.SSTV);
+            }
+            if ("image".equals(bankId)) {
+                selectTab(TAB_IMAGE);
+            }
+        } else if ("meters".equals(bankId)) {
+            selectTab(TAB_METERS);
+        } else if ("text".equals(bankId)) {
+            if (ch.label.contains("CW")) engine.setTextDecoderMode(RadioEngine.TextDecoderMode.CW);
+            else if (ch.label.contains("POCSAG")) engine.setTextDecoderMode(RadioEngine.TextDecoderMode.POCSAG);
+            else if (ch.label.contains("APRS") || ch.label.contains("PACKET")) engine.setTextDecoderMode(RadioEngine.TextDecoderMode.APRS);
+            else if (ch.label.contains("RDS")) engine.setTextDecoderMode(RadioEngine.TextDecoderMode.RDS);
+            updateTextModePills();
+            selectTab(TAB_TEXT);
+        }
+    }
+
     private void tuneTo(long freqHz, DemodMode mode, long stepHz) {
         currentFreqHz = Math.max(100_000L, Math.min(1_750_000_000L, freqHz));
         currentMode = mode;
@@ -853,6 +1489,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         engine.tune(currentFreqHz);
         store.saveTuningState(currentFreqHz, currentMode, currentStepHz, activeBankIndex);
         updateFrequencyHeader();
+        updateAntennaViews();
         updateStepHighlights();
         updatePresetHighlights();
         updateForegroundService();
@@ -869,7 +1506,6 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
     private void stepFrequency(int dir) {
         long next = currentFreqHz + (dir * currentStepHz);
         PresetBank bank = banks.get(activeBankIndex);
-        // Gently wrap inside broadcast FM band if currently on the FM bank
         if ("fm".equals(bank.id)) {
             if (next > bank.maxFreqHz) next = bank.minFreqHz;
             if (next < bank.minFreqHz) next = bank.maxFreqHz;
@@ -887,7 +1523,6 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         long minHz = bank.minFreqHz;
         long maxHz = bank.maxFreqHz;
         if ("favs".equals(bank.id)) {
-            // Seek within the neighborhood of the current frequency when on Favorites bank
             if (currentFreqHz >= 87_500_000L && currentFreqHz <= 108_000_000L) {
                 minHz = 87_500_000L;
                 maxHz = 108_000_000L;
@@ -910,7 +1545,8 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
     private DemodMode inferModeForFrequency(long hz) {
         if (hz >= 87_500_000L && hz <= 108_000_000L) return DemodMode.WFM;
         if (hz >= 118_000_000L && hz <= 137_000_000L) return DemodMode.AM;
-        if (hz < 30_000_000L) return DemodMode.AM;
+        if (hz >= 900_000_000L && hz <= 928_000_000L) return DemodMode.AM;
+        if (hz < 30_000_000L) return DemodMode.USB;
         return DemodMode.NFM;
     }
 
@@ -940,13 +1576,9 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
                     @Override
                     public void onConnectUsb() {
                         UsbDevice dev = findConnectedRtlDevice(null);
-                        if (dev != null) {
-                            connectUsbOrRequestPermission(dev);
-                        } else {
-                            Toast.makeText(MainActivity.this,
-                                    "Plug in your Nooelec NESDR SMArt v5 via USB-C OTG adapter",
-                                    Toast.LENGTH_LONG).show();
-                        }
+                        if (dev != null) connectUsbOrRequestPermission(dev);
+                        else Toast.makeText(MainActivity.this,
+                                "Plug in your Nooelec NESDR SMArt v5 via USB-C OTG adapter", Toast.LENGTH_LONG).show();
                     }
 
                     @Override
@@ -959,7 +1591,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
 
                     @Override
                     public void onStartDemo() {
-                        startDemoMode();
+                        startDemoModeAsync();
                     }
 
                     @Override
@@ -972,8 +1604,42 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
                 });
     }
 
+    private void saveActiveImageToGallery() {
+        Bitmap bmp = (engine.getImageMode() == RadioEngine.ImageDecoderMode.WATERFALL)
+                ? waterfallView.exportBitmap()
+                : radioImageView.exportBitmap();
+        if (bmp == null) {
+            Toast.makeText(this, "No radio image captured yet", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String prefix = engine.getImageMode().name().toLowerCase();
+        try {
+            String saved = GallerySaver.savePngToGallery(this, bmp, "nooelec_" + prefix);
+            Toast.makeText(this, "Saved to Gallery: Pictures/NooelecTuner/" + saved, Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "Save failed: " + t.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void copyTextFeedToClipboard() {
+        StringBuilder sb = new StringBuilder();
+        for (DecodedTextMessage m : textMessages) {
+            sb.append("[").append(m.formattedTime()).append("] ")
+                    .append(m.protocol).append(" ").append(m.sender).append(": ")
+                    .append(m.body).append("\n");
+        }
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("Nooelec Radio Text", sb.toString()));
+            Toast.makeText(this, "Copied " + textMessages.size() + " radio messages", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    // ==================== UI REFRESH HELPERS ====================
+
     private void refreshAllUi() {
         updateFrequencyHeader();
+        updateAntennaViews();
         updateBankHighlights();
         rebuildPresetButtons();
         updateStepHighlights();
@@ -992,6 +1658,18 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         modePill.setText(currentMode.shortLabel);
     }
 
+    private void updateAntennaViews() {
+        AntennaAdvisor.Recommendation rec = AntennaAdvisor.recommend(currentFreqHz);
+        antennaQuickChip.setText(rec.compactBarText() + "  ▸ Diagram");
+        if (antennaGuideView != null) {
+            antennaGuideView.setFrequency(currentFreqHz);
+            antennaTitleTv.setText(rec.antennaName + " — " + rec.bandSummary);
+            antennaLengthTv.setText("LENGTH: " + rec.lengthCallout);
+            antennaOrientTv.setText("ORIENTATION: " + rec.orientationTip);
+            antennaPlacementTv.setText("TIP: " + rec.placementTip);
+        }
+    }
+
     private void updateBankHighlights() {
         for (int i = 0; i < bankPills.size(); i++) {
             TextView pill = bankPills.get(i);
@@ -1001,7 +1679,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
                     this,
                     active ? UiHelpers.ACCENT_CYAN : UiHelpers.BG_SURFACE,
                     active ? UiHelpers.ACCENT_CYAN : UiHelpers.BORDER_SUBTLE,
-                    0x44FFFFFF, 18, 1));
+                    0x44FFFFFF, 16, 1));
         }
     }
 
@@ -1014,7 +1692,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
                     this,
                     active ? UiHelpers.BG_CARD_ACTIVE : UiHelpers.BG_ROOT,
                     active ? UiHelpers.ACCENT_CYAN : UiHelpers.BORDER_SUBTLE,
-                    0x3300E5FF, 12, 1));
+                    0x3300E5FF, 10, 1));
         }
     }
 
@@ -1028,7 +1706,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
                     this,
                     active ? UiHelpers.BG_CARD_ACTIVE : UiHelpers.BG_CARD,
                     active ? UiHelpers.ACCENT_CYAN : UiHelpers.BORDER_SUBTLE,
-                    0x4400E5FF, 14, active ? 2.0f : 1.0f));
+                    0x4400E5FF, 12, active ? 2.0f : 1.0f));
         }
     }
 
@@ -1039,22 +1717,142 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
     }
 
     private void updateSquelchLabel() {
-        if (squelchDb <= -98f) {
-            squelchLabel.setText("SQUELCH: OFF (OPEN)");
-        } else {
-            squelchLabel.setText(String.format("SQUELCH: %.0f dB", squelchDb));
+        if (squelchDb <= -98f) squelchLabel.setText("SQUELCH: OFF");
+        else squelchLabel.setText(String.format("SQUELCH: %.0f dB", squelchDb));
+    }
+
+    private void updateMeterScanButton() {
+        boolean hopping = engine.isMeterAutoHop();
+        meterScanToggleBtn.setText(hopping ? "■ STOP HOP SCAN" : "▶ AUTO-HOP 902–928 MHz");
+        meterScanToggleBtn.setTextColor(hopping ? UiHelpers.ACCENT_RED : UiHelpers.ACCENT_GREEN);
+    }
+
+    private void renderTextLog() {
+        textLogContainer.removeAllViews();
+        if (textMessages.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("Listening for over-the-air radio text...\n\n• Broadcast FM (88–108 MHz): Live RDS station & song titles\n• 144.390 MHz NFM: Live APRS ham packets & weather stations\n• 152/454/929 MHz NFM: POCSAG pager text\n• HF USB/CW: Morse code beacons");
+            empty.setTextColor(UiHelpers.TEXT_SECONDARY);
+            empty.setTextSize(12.5f);
+            textLogContainer.addView(empty);
+            return;
+        }
+        int pad = UiHelpers.dp(this, 8);
+        for (int i = textMessages.size() - 1; i >= 0; i--) {
+            DecodedTextMessage m = textMessages.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setBackground(UiHelpers.roundedCard(this, UiHelpers.BG_CARD, UiHelpers.BORDER_SUBTLE, 10, 1));
+            row.setPadding(pad, UiHelpers.dp(this, 6), pad, UiHelpers.dp(this, 6));
+
+            TextView head = new TextView(this);
+            head.setText(m.formattedTime() + "  [" + m.protocol + "]  " + m.sender);
+            head.setTextColor("APRS".equals(m.protocol) ? UiHelpers.ACCENT_GREEN
+                    : ("RDS".equals(m.protocol) ? UiHelpers.ACCENT_CYAN : UiHelpers.ACCENT_AMBER));
+            head.setTextSize(11f);
+            head.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            row.addView(head);
+
+            TextView body = new TextView(this);
+            body.setText(m.body);
+            body.setTextColor(UiHelpers.TEXT_PRIMARY);
+            body.setTextSize(13f);
+            row.addView(body);
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = UiHelpers.dp(this, 6);
+            textLogContainer.addView(row, lp);
+        }
+    }
+
+    private void renderMeterList() {
+        meterListContainer.removeAllViews();
+        if (discoveredMeters.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("Listening for 900 MHz Utility Meter broadcasts (Itron ERT SCM)...\n\nHOW TO FIND YOUR OWN METER:\n1. Collapse the whip to ~3.1\" (7.8 cm) — check the 📡 ANT tab.\n2. Tap ▶ AUTO-HOP 902–928 MHz (or stay on 912.6 / 915.0 MHz).\n3. Stand near the wall facing your electric, gas, or water meter.\n4. Meters appear here sorted by STRONGEST signal — your own meter is usually #1 at the top! Match the Meter ID against the barcode sticker on your meter.");
+            empty.setTextColor(UiHelpers.TEXT_SECONDARY);
+            empty.setTextSize(12f);
+            meterListContainer.addView(empty);
+            meterSummaryTv.setText("0 meters detected yet • Tap ▶ AUTO-HOP to scan 902–928 MHz");
+            return;
+        }
+
+        List<MeterTrack> sorted = new ArrayList<>(discoveredMeters.values());
+        Collections.sort(sorted, (a, b) -> {
+            if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+            return Float.compare(b.bestRssiDb, a.bestRssiDb);
+        });
+
+        meterSummaryTv.setText(sorted.size() + " meter(s) heard • Sorted by STRONGEST signal (tap any meter to pin as MY METER)");
+
+        int pad = UiHelpers.dp(this, 9);
+        for (int i = 0; i < sorted.size(); i++) {
+            MeterTrack mt = sorted.get(i);
+            UtilityMeterDecoder.MeterReading r = mt.latest;
+            String idStr = String.valueOf(r.meterId);
+            boolean matchesFilter = !meterFilterDigits.isEmpty() && idStr.contains(meterFilterDigits);
+            if (!meterFilterDigits.isEmpty() && !matchesFilter) {
+                continue;
+            }
+
+            boolean highlightMine = mt.pinned || matchesFilter || (i == 0 && r.rssiDb > -20f);
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackground(UiHelpers.tactileButton(
+                    this,
+                    highlightMine ? 0xFF103126 : UiHelpers.BG_CARD,
+                    highlightMine ? UiHelpers.ACCENT_GREEN : UiHelpers.BORDER_SUBTLE,
+                    0x3300E676, 12, highlightMine ? 1.8f : 1f));
+            card.setPadding(pad, UiHelpers.dp(this, 7), pad, UiHelpers.dp(this, 7));
+
+            String rankTag = mt.pinned ? "★ MY METER  " : (i == 0 ? "📶 CLOSEST  " : "");
+            TextView title = new TextView(this);
+            title.setText(rankTag + r.commodity.label + "  •  ID: " + idStr);
+            title.setTextColor(highlightMine ? UiHelpers.ACCENT_GREEN : r.commodity.color);
+            title.setTextSize(13.5f);
+            title.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            card.addView(title);
+
+            long delta = r.consumption - mt.firstConsumption;
+            TextView reading = new TextView(this);
+            reading.setText(String.format("Reading: %,d %s  (%+,d)   |   RSSI: %.1f dB   |   %d pkts",
+                    r.consumption, r.commodity.unit, delta, r.rssiDb, mt.packetCount));
+            reading.setTextColor(UiHelpers.TEXT_PRIMARY);
+            reading.setTextSize(12f);
+            card.addView(reading);
+
+            TextView meta = new TextView(this);
+            meta.setText(String.format("Freq: %s  •  Type #%d  •  Tap to %s",
+                    PresetChannel.formatFrequencyWithUnit(r.freqHz), r.typeCode,
+                    mt.pinned ? "unpin" : "pin as MY METER"));
+            meta.setTextColor(UiHelpers.TEXT_SECONDARY);
+            meta.setTextSize(10.5f);
+            card.addView(meta);
+
+            card.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                mt.pinned = !mt.pinned;
+                renderMeterList();
+            });
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = UiHelpers.dp(this, 6);
+            meterListContainer.addView(card, lp);
         }
     }
 
     private void updateForegroundService() {
-        if (isHardwareConnected) {
+        // Android 15 safe: only promote foreground service when Activity is actively resumed
+        if (isHardwareConnected && isActivityResumed) {
             RadioForegroundService.startOrUpdate(
                     this,
                     PresetChannel.formatFrequencyWithUnit(currentFreqHz) + " • " + currentMode.shortLabel);
         }
     }
 
-    // ==================== TELEMETRY CALLBACKS ====================
+    // ==================== TELEMETRY & DECODER CALLBACKS ====================
 
     @Override
     public void onTelemetry(float signalDb, boolean squelchOpen, float[] spectrumDb,
@@ -1063,6 +1861,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
             if (freqHz != currentFreqHz) {
                 currentFreqHz = freqHz;
                 updateFrequencyHeader();
+                updateAntennaViews();
                 updatePresetHighlights();
             }
             signalMeter.setLevels(signalDb, squelchDb);
@@ -1083,11 +1882,74 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
                 rfPathBadge.setTextColor(UiHelpers.ACCENT_CYAN);
             }
 
-            if (showSpectrum && spectrumDb != null) {
-                spectrumView.updateSpectrum(spectrumDb, squelchDb, Rtl2832Device.DEFAULT_SAMPLE_RATE);
+            if (spectrumDb != null) {
+                if (showSpectrum && activeTab == TAB_TUNER) {
+                    spectrumView.updateSpectrum(spectrumDb, squelchDb, Rtl2832Device.DEFAULT_SAMPLE_RATE);
+                }
+                if (activeTab == TAB_IMAGE && engine.getImageMode() == RadioEngine.ImageDecoderMode.WATERFALL) {
+                    waterfallView.pushSpectrumRow(spectrumDb, Rtl2832Device.DEFAULT_SAMPLE_RATE);
+                }
             }
             if (!seeking && subInfoDisplay.getText().toString().startsWith("SEEKING")) {
                 subInfoDisplay.setText(banks.get(activeBankIndex).fullName);
+            }
+        });
+    }
+
+    @Override
+    public void onRdsUpdate(String piHex, String stationName, String radioText, String ptyName) {
+        mainHandler.post(() -> {
+            String ps = stationName.isEmpty() ? ("PI " + piHex) : stationName;
+            String ptySuffix = ptyName.isEmpty() ? "" : ("  [" + ptyName + "]");
+            rdsStationTv.setText("FM RDS: " + ps + ptySuffix);
+            if (!radioText.isEmpty()) {
+                rdsRadioTextTv.setText(radioText);
+                subInfoDisplay.setText("RDS: " + ps + " — " + radioText);
+            }
+        });
+    }
+
+    @Override
+    public void onDecodedText(DecodedTextMessage msg) {
+        mainHandler.post(() -> {
+            // Avoid repeating identical consecutive RDS messages
+            if (!textMessages.isEmpty()) {
+                DecodedTextMessage last = textMessages.get(textMessages.size() - 1);
+                if (last.protocol.equals(msg.protocol) && last.body.equals(msg.body) && last.sender.equals(msg.sender)) {
+                    return;
+                }
+            }
+            textMessages.add(msg);
+            if (textMessages.size() > 60) {
+                textMessages.remove(0);
+            }
+            if (activeTab == TAB_TEXT) {
+                renderTextLog();
+            }
+        });
+    }
+
+    @Override
+    public void onImageUpdate(int[] pixels, int width, int height, int currentLine, String modeLabel) {
+        mainHandler.post(() -> {
+            radioImageView.updateFrame(pixels, width, height, currentLine);
+            imageStatusTv.setText(modeLabel + "  •  Line " + currentLine + " / " + height);
+        });
+    }
+
+    @Override
+    public void onMeterReading(UtilityMeterDecoder.MeterReading reading) {
+        mainHandler.post(() -> {
+            MeterTrack existing = discoveredMeters.get(reading.meterId);
+            if (existing == null) {
+                discoveredMeters.put(reading.meterId, new MeterTrack(reading));
+            } else {
+                existing.latest = reading;
+                existing.packetCount++;
+                existing.bestRssiDb = Math.max(existing.bestRssiDb, reading.rssiDb);
+            }
+            if (activeTab == TAB_METERS) {
+                renderMeterList();
             }
         });
     }

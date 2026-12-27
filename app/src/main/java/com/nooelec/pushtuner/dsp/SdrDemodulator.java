@@ -60,6 +60,14 @@ public final class SdrDemodulator {
     private float audioLpState = 0f;
     private float agcGain = 1.0f;
 
+    public interface WfmBasebandTap {
+        void onWfm240kSample(float sample);
+    }
+
+    public interface NfmDiscrimTap {
+        void onNfm48kRawSample(float sample);
+    }
+
     // Squelch & signal meter state
     private volatile DemodMode mode = DemodMode.WFM;
     private volatile float squelchDb = -65f;
@@ -69,8 +77,19 @@ public final class SdrDemodulator {
     private volatile boolean squelchOpen = false;
     private float squelchRamp = 0f;
 
+    private volatile WfmBasebandTap wfmBasebandTap;
+    private volatile NfmDiscrimTap nfmDiscrimTap;
+
     // Reusable work buffer for audio output
     private short[] pcmOut = new short[1024];
+
+    public void setWfmBasebandTap(WfmBasebandTap tap) {
+        this.wfmBasebandTap = tap;
+    }
+
+    public void setNfmDiscrimTap(NfmDiscrimTap tap) {
+        this.nfmDiscrimTap = tap;
+    }
 
     public SdrDemodulator() {
         this.stage1Fir = designLowPassFir(15, 95_000.0, INPUT_SAMPLE_RATE);
@@ -231,6 +250,11 @@ public final class SdrDemodulator {
                 float phaseDiff = (float) Math.atan2(im, re);
                 float audio240 = phaseDiff * wfmGain;
 
+                WfmBasebandTap wTap = this.wfmBasebandTap;
+                if (wTap != null) {
+                    wTap.onWfm240kSample(audio240);
+                }
+
                 // 75 us US broadcast FM de-emphasis
                 deemphState += deemphAlpha * (audio240 - deemphState);
 
@@ -296,6 +320,10 @@ public final class SdrDemodulator {
                     prevQ = chQ;
 
                     float rawAudio = (float) Math.atan2(im, re) * nfmGain;
+                    NfmDiscrimTap nTap = this.nfmDiscrimTap;
+                    if (nTap != null) {
+                        nTap.onNfm48kRawSample(rawAudio);
+                    }
                     // 250 Hz high-pass (blocks CTCSS hum) + 3.4 kHz low-pass voice filter
                     float hp = 0.968f * (audioHpPrevOut + rawAudio - audioHpPrevIn);
                     audioHpPrevIn = rawAudio;

@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Named bank of 12 push-button preset channels (e.g. FAVS, FM, NOAA WX, Airband, GMRS, Ham, Marine, HF).
+ * Named bank of 12 push-button preset channels across Voice, Imagery, Text, and Utility Meter bands.
  */
 public final class PresetBank {
     public final String id;
@@ -33,14 +33,14 @@ public final class PresetBank {
     public static List<PresetBank> createDefaultBanks() {
         List<PresetBank> banks = new ArrayList<>();
 
-        // 1. User Favorites (pre-populated with one-tap highlights across bands)
+        // 1. Favorites
         List<PresetChannel> favs = new ArrayList<>();
         favs.add(new PresetChannel("NOAA WX 7",   162_550_000L, DemodMode.NFM, 25_000L));
-        favs.add(new PresetChannel("NOAA WX 1",   162_400_000L, DemodMode.NFM, 25_000L));
-        favs.add(new PresetChannel("FM 88.5",      88_500_000L, DemodMode.WFM, 200_000L));
-        favs.add(new PresetChannel("FM 95.5",      95_500_000L, DemodMode.WFM, 200_000L));
-        favs.add(new PresetChannel("FM 101.1",    101_100_000L, DemodMode.WFM, 200_000L));
-        favs.add(new PresetChannel("FM 104.3",    104_300_000L, DemodMode.WFM, 200_000L));
+        favs.add(new PresetChannel("FM 101.1 RDS",101_100_000L, DemodMode.WFM, 200_000L));
+        favs.add(new PresetChannel("ISS SSTV",    145_800_000L, DemodMode.NFM, 5_000L));
+        favs.add(new PresetChannel("APRS TEXT",   144_390_000L, DemodMode.NFM, 5_000L));
+        favs.add(new PresetChannel("WEFAX 8.68",    8_682_000L, DemodMode.USB, 1_000L));
+        favs.add(new PresetChannel("METERS 912",  912_600_000L, DemodMode.AM,  100_000L));
         favs.add(new PresetChannel("AIR GUARD",   121_500_000L, DemodMode.AM,  25_000L));
         favs.add(new PresetChannel("UNICOM",      122_800_000L, DemodMode.AM,  25_000L));
         favs.add(new PresetChannel("2M CALL",     146_520_000L, DemodMode.NFM, 5_000L));
@@ -50,7 +50,58 @@ public final class PresetBank {
         banks.add(new PresetBank("favs", "FAVS", "Favorites (Hold Any Button to Save)",
                 DemodMode.WFM, 200_000L, 100_000L, 1_750_000_000L, favs));
 
-        // 2. Broadcast FM (US 88-108 MHz WFM, 200 kHz steps)
+        // 2. Imagery (SSTV + HF WEFAX + Weather Sat)
+        List<PresetChannel> img = new ArrayList<>();
+        img.add(new PresetChannel("ISS SSTV",     145_800_000L, DemodMode.NFM, 5_000L));
+        img.add(new PresetChannel("2M SSTV",      145_500_000L, DemodMode.NFM, 5_000L));
+        img.add(new PresetChannel("20M SSTV",      14_230_000L, DemodMode.USB, 1_000L));
+        img.add(new PresetChannel("40M SSTV",       7_171_000L, DemodMode.LSB, 1_000L));
+        img.add(new PresetChannel("NMC FAX 4M",     4_346_000L, DemodMode.USB, 1_000L));
+        img.add(new PresetChannel("NMC FAX 8M",     8_682_000L, DemodMode.USB, 1_000L));
+        img.add(new PresetChannel("NMC FAX 12M",   12_786_000L, DemodMode.USB, 1_000L));
+        img.add(new PresetChannel("NMC FAX 17M",   17_151_200L, DemodMode.USB, 1_000L));
+        img.add(new PresetChannel("NMF FAX 6M",     6_340_500L, DemodMode.USB, 1_000L));
+        img.add(new PresetChannel("NMF FAX 9M",     9_110_000L, DemodMode.USB, 1_000L));
+        img.add(new PresetChannel("NMG FAX 8M",     8_503_900L, DemodMode.USB, 1_000L));
+        img.add(new PresetChannel("WX SAT APT",   137_620_000L, DemodMode.NFM, 12_500L));
+        banks.add(new PresetBank("image", "IMAGERY", "SSTV Space Photos & USCG HF Weather Fax",
+                DemodMode.NFM, 5_000L, 4_000_000L, 150_000_000L, img));
+
+        // 3. Text & Data (APRS, RDS, POCSAG, CW)
+        List<PresetChannel> txt = new ArrayList<>();
+        txt.add(new PresetChannel("APRS US",      144_390_000L, DemodMode.NFM, 5_000L));
+        txt.add(new PresetChannel("ISS PACKET",   145_825_000L, DemodMode.NFM, 5_000L));
+        txt.add(new PresetChannel("FM 101.1 RDS", 101_100_000L, DemodMode.WFM, 200_000L));
+        txt.add(new PresetChannel("FM 95.5 RDS",   95_500_000L, DemodMode.WFM, 200_000L));
+        txt.add(new PresetChannel("POCSAG 152.48",152_480_000L, DemodMode.NFM, 12_500L));
+        txt.add(new PresetChannel("POCSAG 152.84",152_840_000L, DemodMode.NFM, 12_500L));
+        txt.add(new PresetChannel("POCSAG 158.70",158_700_000L, DemodMode.NFM, 12_500L));
+        txt.add(new PresetChannel("POCSAG 454.02",454_025_000L, DemodMode.NFM, 12_500L));
+        txt.add(new PresetChannel("POCSAG 929.61",929_612_500L, DemodMode.NFM, 12_500L));
+        txt.add(new PresetChannel("POCSAG 931.93",931_937_500L, DemodMode.NFM, 12_500L));
+        txt.add(new PresetChannel("40M CW",         7_030_000L, DemodMode.USB, 1_000L));
+        txt.add(new PresetChannel("20M CW BCN",    14_100_000L, DemodMode.USB, 1_000L));
+        banks.add(new PresetBank("text", "TEXT", "APRS Packet, FM RDS, POCSAG & Morse CW",
+                DemodMode.NFM, 5_000L, 7_000_000L, 932_000_000L, txt));
+
+        // 4. Utility Meters (902-928 MHz ISM ERT SCM)
+        List<PresetChannel> meters = new ArrayList<>();
+        meters.add(new PresetChannel("ISM 911.0",  911_000_000L, DemodMode.AM, 100_000L));
+        meters.add(new PresetChannel("ISM 912.0",  912_000_000L, DemodMode.AM, 100_000L));
+        meters.add(new PresetChannel("ERT 912.6",  912_600_000L, DemodMode.AM, 100_000L));
+        meters.add(new PresetChannel("ISM 913.5",  913_500_000L, DemodMode.AM, 100_000L));
+        meters.add(new PresetChannel("ISM 914.4",  914_400_000L, DemodMode.AM, 100_000L));
+        meters.add(new PresetChannel("ISM 915.0",  915_000_000L, DemodMode.AM, 100_000L));
+        meters.add(new PresetChannel("ISM 915.5",  915_500_000L, DemodMode.AM, 100_000L));
+        meters.add(new PresetChannel("ISM 916.5",  916_500_000L, DemodMode.AM, 100_000L));
+        meters.add(new PresetChannel("ISM 917.5",  917_500_000L, DemodMode.AM, 100_000L));
+        meters.add(new PresetChannel("ISM 918.5",  918_500_000L, DemodMode.AM, 100_000L));
+        meters.add(new PresetChannel("ISM 919.5",  919_500_000L, DemodMode.AM, 100_000L));
+        meters.add(new PresetChannel("ISM 921.0",  921_000_000L, DemodMode.AM, 100_000L));
+        banks.add(new PresetBank("meters", "METERS", "900 MHz Electric, Gas & Water Meters",
+                DemodMode.AM, 100_000L, 902_000_000L, 928_000_000L, meters));
+
+        // 5. Broadcast FM (US 88-108 MHz WFM)
         List<PresetChannel> fm = new ArrayList<>();
         fm.add(new PresetChannel("FM 88.5",   88_500_000L, DemodMode.WFM, 200_000L));
         fm.add(new PresetChannel("FM 90.1",   90_100_000L, DemodMode.WFM, 200_000L));
@@ -64,10 +115,10 @@ public final class PresetBank {
         fm.add(new PresetChannel("FM 102.7", 102_700_000L, DemodMode.WFM, 200_000L));
         fm.add(new PresetChannel("FM 104.3", 104_300_000L, DemodMode.WFM, 200_000L));
         fm.add(new PresetChannel("FM 106.7", 106_700_000L, DemodMode.WFM, 200_000L));
-        banks.add(new PresetBank("fm", "FM", "Broadcast FM (88–108 MHz)",
+        banks.add(new PresetBank("fm", "FM", "Broadcast FM + Live RDS Text",
                 DemodMode.WFM, 200_000L, 87_500_000L, 108_000_000L, fm));
 
-        // 3. NOAA Weather Radio + MURS
+        // 6. NOAA Weather Radio + MURS
         List<PresetChannel> wx = new ArrayList<>();
         wx.add(new PresetChannel("WX 1",     162_400_000L, DemodMode.NFM, 25_000L));
         wx.add(new PresetChannel("WX 2",     162_425_000L, DemodMode.NFM, 25_000L));
@@ -84,7 +135,7 @@ public final class PresetBank {
         banks.add(new PresetBank("wx", "NOAA WX", "NOAA Weather & MURS",
                 DemodMode.NFM, 25_000L, 150_000_000L, 165_000_000L, wx));
 
-        // 4. Aviation / Airband (AM, 25 kHz)
+        // 7. Aviation / Airband
         List<PresetChannel> air = new ArrayList<>();
         air.add(new PresetChannel("GUARD EMERG", 121_500_000L, DemodMode.AM, 25_000L));
         air.add(new PresetChannel("GROUND",      121_900_000L, DemodMode.AM, 25_000L));
@@ -101,7 +152,7 @@ public final class PresetBank {
         banks.add(new PresetBank("air", "AIR", "Aviation Airband (118–137 MHz AM)",
                 DemodMode.AM, 25_000L, 118_000_000L, 137_000_000L, air));
 
-        // 5. GMRS / FRS
+        // 8. GMRS / FRS
         List<PresetChannel> gmrs = new ArrayList<>();
         gmrs.add(new PresetChannel("CH 1",   462_562_500L, DemodMode.NFM, 12_500L));
         gmrs.add(new PresetChannel("CH 2",   462_587_500L, DemodMode.NFM, 12_500L));
@@ -118,7 +169,7 @@ public final class PresetBank {
         banks.add(new PresetBank("gmrs", "GMRS", "GMRS / FRS Walkie-Talkie",
                 DemodMode.NFM, 12_500L, 462_500_000L, 467_800_000L, gmrs));
 
-        // 6. Amateur Radio (2m & 70cm)
+        // 9. Amateur Radio
         List<PresetChannel> ham = new ArrayList<>();
         ham.add(new PresetChannel("2M CALL",    146_520_000L, DemodMode.NFM, 5_000L));
         ham.add(new PresetChannel("2M SIMPLEX", 146_550_000L, DemodMode.NFM, 5_000L));
@@ -135,7 +186,7 @@ public final class PresetBank {
         banks.add(new PresetBank("ham", "HAM", "Amateur Radio (2m / 70cm / 6m)",
                 DemodMode.NFM, 5_000L, 50_000_000L, 450_000_000L, ham));
 
-        // 7. Marine VHF
+        // 10. Marine VHF
         List<PresetChannel> mar = new ArrayList<>();
         mar.add(new PresetChannel("CH 16 DIST", 156_800_000L, DemodMode.NFM, 25_000L));
         mar.add(new PresetChannel("CH 09 CALL", 156_450_000L, DemodMode.NFM, 25_000L));
@@ -152,7 +203,7 @@ public final class PresetBank {
         banks.add(new PresetBank("marine", "MARINE", "Marine VHF (156–162 MHz)",
                 DemodMode.NFM, 25_000L, 156_000_000L, 162_550_000L, mar));
 
-        // 8. HF / Shortwave / CB / AM (NESDR SMArt v5 Direct Sampling Q-branch < 24 MHz)
+        // 11. HF / Shortwave / CB / AM
         List<PresetChannel> hf = new ArrayList<>();
         hf.add(new PresetChannel("WWV 5 MHz",    5_000_000L, DemodMode.AM,  5_000L));
         hf.add(new PresetChannel("WWV 10 MHz",  10_000_000L, DemodMode.AM,  5_000L));
