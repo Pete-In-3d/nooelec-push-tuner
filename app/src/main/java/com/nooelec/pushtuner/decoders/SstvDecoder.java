@@ -15,10 +15,12 @@ import java.util.Arrays;
 public final class SstvDecoder {
 
     public enum Mode {
-        ROBOT_36("Robot 36", 8, 320, 240, 150.0),
+        ROBOT_36("Robot 36 (ISS UHF)", 8, 320, 240, 150.0),
         MARTIN_M1("Martin M1", 44, 320, 256, 446.446),
         SCOTTIE_S1("Scottie S1", 60, 320, 256, 428.22),
-        PD120("PD120 (ISS)", 95, 320, 248, 508.48);
+        PD50("PD50 (IO-86 Sat)", 93, 320, 256, 388.16),
+        PD120("PD120 (ISS VHF)", 95, 320, 248, 508.48),
+        PD180("PD180 (ISS VHF)", 96, 320, 248, 754.24);
 
         public final String displayName;
         public final int visCode;
@@ -329,10 +331,11 @@ public final class SstvDecoder {
             }
             currentLine++;
         } else {
-            // PD120 (ISS): 2 lines per frame [sync 20ms][porch 2.08ms][Y0 121.6ms][Cr 121.6ms][Cb 121.6ms][Y1 121.6ms]
-            double activeMs = 488.48;
-            double seg = 121.6 / activeMs;
-            double y0Start = 2.08 / activeMs;
+            // PD family (PD50 / PD120 / PD180): [sync 20ms][porch 2.08ms][Y0][Cr][Cb][Y1] (4 equal segments)
+            double activeMs = Math.max(100.0, activeMode.lineDurationMs - 20.0);
+            double porchFrac = 2.08 / activeMs;
+            double seg = (1.0 - porchFrac) / 4.0;
+            double y0Start = porchFrac;
             double crStart = y0Start + seg;
             double cbStart = crStart + seg;
             double y1Start = cbStart + seg;

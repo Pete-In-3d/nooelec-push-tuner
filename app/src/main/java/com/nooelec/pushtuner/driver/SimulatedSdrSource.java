@@ -157,15 +157,14 @@ public final class SimulatedSdrSource implements SdrSource {
 
         boolean isWfmRds = Math.abs(cf - 101_100_000L) < 100_000L || Math.abs(cf - 95_500_000L) < 100_000L;
         boolean isAprs = Math.abs(cf - 144_390_000L) < 20_000L || Math.abs(cf - 145_825_000L) < 20_000L;
-        boolean isSstv = Math.abs(cf - 145_800_000L) < 20_000L || Math.abs(cf - 145_500_000L) < 20_000L;
+        boolean isSstv = Math.abs(cf - 145_800_000L) < 20_000L || Math.abs(cf - 437_550_000L) < 20_000L
+                || Math.abs(cf - 145_500_000L) < 20_000L;
+        boolean isLrpt = Math.abs(cf - 137_900_000L) < 30_000L || Math.abs(cf - 137_100_000L) < 30_000L;
         boolean isWefax = Math.abs(cf - 8_682_000L) < 15_000L || Math.abs(cf - 9_110_000L) < 15_000L;
         boolean isMeters = (cf >= 910_000_000L && cf <= 922_000_000L);
         boolean isNoaa = Math.abs(cf - 162_550_000L) < 20_000L || Math.abs(cf - 162_400_000L) < 20_000L;
         boolean isAir = Math.abs(cf - 121_500_000L) < 20_000L || Math.abs(cf - 122_800_000L) < 20_000L;
         boolean isWwv = Math.abs(cf - 10_000_000L) < 10_000L;
-
-        // Track differential RDS bit state
-        int diffRds = 0;
 
         for (int n = 0; n < pairs; n++) {
             long globalSample = sampleCounter + n;
@@ -173,7 +172,18 @@ public final class SimulatedSdrSource implements SdrSource {
             float iVal = (rng.nextFloat() * 2f - 1f) * noiseAmp;
             float qVal = (rng.nextFloat() * 2f - 1f) * noiseAmp;
 
-            if (isWfmRds) {
+            if (isLrpt) {
+                // Authentic 72 kSym/s QPSK weather satellite downlink for Constellation Lock demo
+                long symIdx = (long) (tSec * 72_000.0);
+                int qpsk = (int) ((symIdx * 1103515245L + 12345L) >>> 16) & 3;
+                float si = ((qpsk & 1) == 0) ? 0.50f : -0.50f;
+                float sq = ((qpsk & 2) == 0) ? 0.50f : -0.50f;
+                carrierPhase += twoPiOverFs * 1200.0; // slight +1.2 kHz satellite Doppler offset
+                float c = (float) Math.cos(carrierPhase);
+                float s = (float) Math.sin(carrierPhase);
+                iVal += si * c - sq * s;
+                qVal += si * s + sq * c;
+            } else if (isWfmRds) {
                 // Warm musical chord + real 57 kHz BPSK RDS subcarrier
                 int note = ((int) (tSec * 2.0)) % 3;
                 double mult = (note == 0) ? 1.0 : (note == 1 ? 1.25 : 1.5);

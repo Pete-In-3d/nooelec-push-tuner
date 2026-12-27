@@ -26,6 +26,7 @@ javac --release 17 \
   "$PROJECT_DIR/app/src/main/java/com/nooelec/pushtuner/decoders/SstvDecoder.java" \
   "$PROJECT_DIR/app/src/main/java/com/nooelec/pushtuner/decoders/WefaxDecoder.java" \
   "$PROJECT_DIR/app/src/main/java/com/nooelec/pushtuner/decoders/AptDecoder.java" \
+  "$PROJECT_DIR/app/src/main/java/com/nooelec/pushtuner/decoders/LrptConstellationMonitor.java" \
   "$PROJECT_DIR/app/src/main/java/com/nooelec/pushtuner/decoders/UtilityMeterDecoder.java" \
   "$PROJECT_DIR/app/src/main/java/com/nooelec/pushtuner/model/DemodMode.java" \
   "$PROJECT_DIR/app/src/main/java/com/nooelec/pushtuner/model/PresetChannel.java" \

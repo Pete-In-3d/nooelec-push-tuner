@@ -436,25 +436,54 @@ public final class SdrUnitTestSuite {
         assertEquals("HF recommends long wire + full telescopic",
                 AntennaAdvisor.AntennaKind.HF_LONG_WIRE.ordinal(), hf.kind.ordinal());
 
+        AntennaAdvisor.Recommendation meteor = AntennaAdvisor.recommend(137_900_000L);
+        assertEquals("137.9 MHz Meteor LRPT recommends Horizontal/V-Dipole Sat Antenna",
+                AntennaAdvisor.AntennaKind.SAT_V_DIPOLE_137.ordinal(), meteor.kind.ordinal());
+
         AntennaAdvisor.Recommendation wx = AntennaAdvisor.recommend(162_550_000L);
         assertEquals("NOAA WX recommends Telescopic Whip",
                 AntennaAdvisor.AntennaKind.TELESCOPIC_WHIP.ordinal(), wx.kind.ordinal());
         assertTrue("NOAA WX length ~43 cm (got " + wx.setWhipCm + ")", wx.setWhipCm >= 41.0 && wx.setWhipCm <= 44.0);
 
-        AntennaAdvisor.Recommendation gmrs = AntennaAdvisor.recommend(462_562_500L);
-        assertEquals("GMRS recommends Black Helical Coil UHF Whip",
-                AntennaAdvisor.AntennaKind.UHF_HELICAL_COIL.ordinal(), gmrs.kind.ordinal());
+        AntennaAdvisor.Recommendation issUhf = AntennaAdvisor.recommend(437_550_000L);
+        assertEquals("ISS UHF 437.550 recommends Black Helical Coil UHF Whip",
+                AntennaAdvisor.AntennaKind.UHF_HELICAL_COIL.ordinal(), issUhf.kind.ordinal());
 
         AntennaAdvisor.Recommendation meter = AntennaAdvisor.recommend(912_600_000L);
         assertEquals("912.6 MHz Utility Meter recommends Short Whip",
                 AntennaAdvisor.AntennaKind.SHORT_STUBBY_WHIP.ordinal(), meter.kind.ordinal());
         assertTrue("912.6 MHz quarter-wave length ~7.8 cm (got " + meter.setWhipCm + ")",
                 meter.setWhipCm >= 7.3 && meter.setWhipCm <= 8.3);
+
+        // Verify Meteor-M2-3/M2-4 72k QPSK Costas constellation locks onto synthetic satellite signal
+        com.nooelec.pushtuner.decoders.LrptConstellationMonitor lrpt =
+                new com.nooelec.pushtuner.decoders.LrptConstellationMonitor();
+        final boolean[] lockedFlag = {false};
+        final float[] bestSnr = {0f};
+        lrpt.setListener((iPts, qPts, count, snrDb, locked) -> {
+            if (snrDb > bestSnr[0]) bestSnr[0] = snrDb;
+            if (locked) lockedFlag[0] = true;
+        });
+        int pairs = 48_000;
+        byte[] iq = new byte[pairs * 2];
+        double ph = 0.0;
+        for (int n = 0; n < pairs; n++) {
+            long sym = (long) ((n / 960_000.0) * 72_000.0);
+            int qpsk = (int) ((sym * 1103515245L + 12345L) >>> 16) & 3;
+            float si = ((qpsk & 1) == 0) ? 0.55f : -0.55f;
+            float sq = ((qpsk & 2) == 0) ? 0.55f : -0.55f;
+            ph += 2.0 * Math.PI * 600.0 / 960_000.0;
+            float c = (float) Math.cos(ph), s = (float) Math.sin(ph);
+            iq[2 * n] = (byte) Math.round((si * c - sq * s) * 127f + 127.5f);
+            iq[2 * n + 1] = (byte) Math.round((si * s + sq * c) * 127f + 127.5f);
+        }
+        lrpt.processIq(iq, iq.length);
+        assertTrue("Meteor LRPT QPSK Costas loop locks (bestSnr=" + bestSnr[0] + " dB)", lockedFlag[0]);
     }
 
     private static void testPresetsAndFormatting() {
         List<PresetBank> banks = PresetBank.createDefaultBanks();
-        assertEquals("11 curated radio banks present (incl. IMAGERY, TEXT, METERS)", 11, banks.size());
+        assertEquals("12 curated radio banks present (incl. SATS, IMAGERY, TEXT, METERS)", 12, banks.size());
         for (PresetBank b : banks) {
             assertEquals("Bank " + b.shortName + " has 12 push buttons", 12, b.channels.size());
         }

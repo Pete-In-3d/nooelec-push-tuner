@@ -51,6 +51,7 @@ import com.nooelec.pushtuner.model.PresetBank;
 import com.nooelec.pushtuner.model.PresetChannel;
 import com.nooelec.pushtuner.model.PresetStore;
 import com.nooelec.pushtuner.ui.AntennaGuideView;
+import com.nooelec.pushtuner.ui.ConstellationView;
 import com.nooelec.pushtuner.ui.DirectKeypadDialog;
 import com.nooelec.pushtuner.ui.GallerySaver;
 import com.nooelec.pushtuner.ui.PresetEditDialog;
@@ -164,8 +165,11 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
     // Image tab views
     private RadioImageView radioImageView;
     private WaterfallView waterfallView;
+    private ConstellationView constellationView;
     private TextView imageStatusTv;
+    private TextView recIqBtn;
     private LinearLayout sstvSubBar;
+    private LinearLayout lrptSubBar;
     private LinearLayout wefaxSubBar;
     private final List<TextView> imageModePills = new ArrayList<>();
 
@@ -871,28 +875,60 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         }
         container.addView(modeRow);
 
-        // Sub-bar for SSTV (quick tune ISS 145.800 + mode select)
+        // Sub-bar for SSTV (ISS UHF 437.550 Robot 36 + ISS VHF 145.800 + Doppler +/-2.5k!)
         sstvSubBar = new LinearLayout(this);
         sstvSubBar.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = UiHelpers.dp(this, 5);
-        TextView issBtn = makeMiniChip("🛰 ISS 145.800", UiHelpers.ACCENT_CYAN);
-        issBtn.setOnClickListener(v -> tuneTo(145_800_000L, DemodMode.NFM, 5_000L));
-        TextView hfSstvBtn = makeMiniChip("20m 14.230", UiHelpers.ACCENT_AMBER);
-        hfSstvBtn.setOnClickListener(v -> tuneTo(14_230_000L, DemodMode.USB, 1_000L));
-        TextView m1Btn = makeMiniChip("M1", UiHelpers.TEXT_PRIMARY);
-        m1Btn.setOnClickListener(v -> engine.setSstvManualMode(SstvDecoder.Mode.MARTIN_M1, true));
-        TextView pdBtn = makeMiniChip("PD120", UiHelpers.TEXT_PRIMARY);
-        pdBtn.setOnClickListener(v -> engine.setSstvManualMode(SstvDecoder.Mode.PD120, true));
-        TextView r36Btn = makeMiniChip("R36", UiHelpers.TEXT_PRIMARY);
+        TextView issUhfBtn = makeMiniChip("🛰 437.55", UiHelpers.ACCENT_CYAN);
+        issUhfBtn.setOnClickListener(v -> {
+            engine.setSstvManualMode(SstvDecoder.Mode.ROBOT_36, true);
+            tuneTo(437_550_000L, DemodMode.NFM, 2_500L);
+        });
+        TextView issVhfBtn = makeMiniChip("145.80", UiHelpers.ACCENT_AMBER);
+        issVhfBtn.setOnClickListener(v -> {
+            engine.setSstvManualMode(SstvDecoder.Mode.PD120, true);
+            tuneTo(145_800_000L, DemodMode.NFM, 2_500L);
+        });
+        TextView dopMinus = makeMiniChip("DOP −2.5k", UiHelpers.TEXT_PRIMARY);
+        dopMinus.setOnClickListener(v -> fineTuneByDelta(v, -2_500L));
+        TextView dopPlus = makeMiniChip("DOP +2.5k", UiHelpers.TEXT_PRIMARY);
+        dopPlus.setOnClickListener(v -> fineTuneByDelta(v, +2_500L));
+        TextView r36Btn = makeMiniChip("R36", UiHelpers.ACCENT_GREEN);
         r36Btn.setOnClickListener(v -> engine.setSstvManualMode(SstvDecoder.Mode.ROBOT_36, true));
-        sstvSubBar.addView(issBtn, chipLp());
-        sstvSubBar.addView(hfSstvBtn, chipLp());
-        sstvSubBar.addView(m1Btn, chipLp());
-        sstvSubBar.addView(pdBtn, chipLp());
+        sstvSubBar.addView(issUhfBtn, chipLp());
+        sstvSubBar.addView(issVhfBtn, chipLp());
+        sstvSubBar.addView(dopMinus, chipLp());
+        sstvSubBar.addView(dopPlus, chipLp());
         sstvSubBar.addView(r36Btn, chipLp());
         container.addView(sstvSubBar, subLp);
+
+        // Sub-bar for Meteor-M2-3 / M2-4 LRPT Weather Satellites (137.9 / 137.1 MHz + 72k/80k + REC SAT IQ)
+        lrptSubBar = new LinearLayout(this);
+        lrptSubBar.setOrientation(LinearLayout.HORIZONTAL);
+        TextView m1379Btn = makeMiniChip("🛰 137.9", UiHelpers.ACCENT_CYAN);
+        m1379Btn.setOnClickListener(v -> tuneTo(137_900_000L, DemodMode.NFM, 5_000L));
+        TextView m1371Btn = makeMiniChip("137.1", UiHelpers.ACCENT_AMBER);
+        m1371Btn.setOnClickListener(v -> tuneTo(137_100_000L, DemodMode.NFM, 5_000L));
+        TextView sym72Btn = makeMiniChip("72k", UiHelpers.TEXT_PRIMARY);
+        sym72Btn.setOnClickListener(v -> {
+            engine.setLrptSymbolRate(72_000.0);
+            Toast.makeText(this, "Meteor LRPT set to 72 kSym/s", Toast.LENGTH_SHORT).show();
+        });
+        TextView sym80Btn = makeMiniChip("80k", UiHelpers.TEXT_PRIMARY);
+        sym80Btn.setOnClickListener(v -> {
+            engine.setLrptSymbolRate(80_000.0);
+            Toast.makeText(this, "Meteor LRPT set to 80 kSym/s", Toast.LENGTH_SHORT).show();
+        });
+        recIqBtn = makeMiniChip("⏺ REC IQ", UiHelpers.ACCENT_RED);
+        recIqBtn.setOnClickListener(v -> toggleIqRecording());
+        lrptSubBar.addView(m1379Btn, chipLp());
+        lrptSubBar.addView(m1371Btn, chipLp());
+        lrptSubBar.addView(sym72Btn, chipLp());
+        lrptSubBar.addView(sym80Btn, chipLp());
+        lrptSubBar.addView(recIqBtn, chipLp());
+        container.addView(lrptSubBar, subLp);
 
         // Sub-bar for HF WEFAX (quick USCG frequencies + phase align nudge)
         wefaxSubBar = new LinearLayout(this);
@@ -911,7 +947,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         wefaxSubBar.addView(phaseRight, chipLp());
         container.addView(wefaxSubBar, subLp);
 
-        // Live Image / Waterfall Display Canvas
+        // Live Image / LRPT Constellation / Waterfall Display Canvas
         FrameLayout canvasHost = new FrameLayout(this);
         canvasHost.setBackground(UiHelpers.roundedCard(this, 0xFF0A0F18, UiHelpers.BORDER_SUBTLE, 12, 1.2f));
         int cPad = UiHelpers.dp(this, 3);
@@ -928,8 +964,10 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
             tuneTo(snapped, currentMode, currentStepHz);
         });
         waterfallView.setOnFrequencyDragged(deltaHz -> fineTuneByDelta(waterfallView, deltaHz));
+        constellationView = new ConstellationView(this);
         canvasHost.addView(radioImageView);
         canvasHost.addView(waterfallView);
+        canvasHost.addView(constellationView);
         container.addView(canvasHost, chLp);
 
         // Status + Save PNG to Gallery + Clear Row
@@ -1417,19 +1455,22 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
     private void setImageMode(RadioEngine.ImageDecoderMode mode) {
         engine.setImageDecoderMode(mode);
         boolean isWf = (mode == RadioEngine.ImageDecoderMode.WATERFALL);
+        boolean isLrpt = (mode == RadioEngine.ImageDecoderMode.LRPT);
         waterfallView.setVisibility(isWf ? View.VISIBLE : View.GONE);
-        radioImageView.setVisibility(isWf ? View.GONE : View.VISIBLE);
+        constellationView.setVisibility(isLrpt ? View.VISIBLE : View.GONE);
+        radioImageView.setVisibility((!isWf && !isLrpt) ? View.VISIBLE : View.GONE);
         sstvSubBar.setVisibility(mode == RadioEngine.ImageDecoderMode.SSTV ? View.VISIBLE : View.GONE);
+        lrptSubBar.setVisibility(isLrpt ? View.VISIBLE : View.GONE);
         wefaxSubBar.setVisibility(mode == RadioEngine.ImageDecoderMode.WEFAX ? View.VISIBLE : View.GONE);
 
         if (mode == RadioEngine.ImageDecoderMode.SSTV) {
-            imageStatusTv.setText("SSTV Ready • Auto VIS (ISS 145.800 NFM / 14.230 USB)");
+            imageStatusTv.setText("SAT SSTV Ready • Auto VIS (ISS 437.55 R36 / 145.80 PD120)");
+        } else if (isLrpt) {
+            imageStatusTv.setText("Meteor-M2-3/M2-4 LRPT (137.9 / 137.1) • Tap ⏺ REC IQ for SatDump");
         } else if (mode == RadioEngine.ImageDecoderMode.WEFAX) {
             imageStatusTv.setText("HF WEFAX 120 LPM Ready • Tune USCG 8.682 / 9.110 MHz USB");
-        } else if (mode == RadioEngine.ImageDecoderMode.APT) {
-            imageStatusTv.setText("WX Satellite APT 2400 Hz Ready • 137 MHz NFM");
         } else {
-            imageStatusTv.setText("Live RF Waterfall Spectrogram (±480 kHz • Tap to tune)");
+            imageStatusTv.setText("Live RF Waterfall Spectrogram (±480 kHz • Drag or tap to tune)");
         }
 
         RadioEngine.ImageDecoderMode[] all = RadioEngine.ImageDecoderMode.values();
@@ -1442,6 +1483,24 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
                     sel ? UiHelpers.BG_CARD_ACTIVE : UiHelpers.BG_SURFACE,
                     sel ? UiHelpers.ACCENT_CYAN : UiHelpers.BORDER_SUBTLE,
                     0x3300E5FF, 10, 1));
+        }
+    }
+
+    private void toggleIqRecording() {
+        if (engine.isRecordingIq()) {
+            String saved = engine.stopIqRecording();
+            recIqBtn.setText("⏺ REC IQ");
+            recIqBtn.setTextColor(UiHelpers.ACCENT_RED);
+            Toast.makeText(this, "Saved baseband IQ to Downloads/NooelecTuner/" + saved, Toast.LENGTH_LONG).show();
+        } else {
+            try {
+                String name = engine.startIqRecording(this);
+                recIqBtn.setText("■ STOP REC");
+                recIqBtn.setTextColor(UiHelpers.ACCENT_GREEN);
+                Toast.makeText(this, "Recording IQ: " + name, Toast.LENGTH_SHORT).show();
+            } catch (Throwable t) {
+                Toast.makeText(this, "IQ Record failed: " + t.getMessage(), Toast.LENGTH_LONG).show();
+            }
         }
     }
 
@@ -1542,15 +1601,33 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
     }
 
     private void autoConfigureDecoderForPreset(String bankId, PresetChannel ch) {
-        if ("image".equals(bankId) || ch.label.contains("SSTV") || ch.label.contains("FAX") || ch.label.contains("APT")) {
-            if (ch.label.contains("FAX")) {
+        if ("sats".equals(bankId) || "image".equals(bankId)
+                || ch.label.contains("SSTV") || ch.label.contains("FAX")
+                || ch.label.contains("METEOR") || ch.label.contains("PD50")) {
+            if (ch.label.contains("APRS")) {
+                engine.setTextDecoderMode(RadioEngine.TextDecoderMode.APRS);
+                updateTextModePills();
+                selectTab(TAB_TEXT);
+                return;
+            }
+            if (ch.label.contains("VOICE")) {
+                return;
+            }
+            if (ch.label.contains("METEOR")) {
+                setImageMode(RadioEngine.ImageDecoderMode.LRPT);
+            } else if (ch.label.contains("FAX")) {
                 setImageMode(RadioEngine.ImageDecoderMode.WEFAX);
-            } else if (ch.label.contains("APT")) {
-                setImageMode(RadioEngine.ImageDecoderMode.APT);
             } else {
+                if (ch.label.contains("UHF") || ch.label.contains("RS")) {
+                    engine.setSstvManualMode(SstvDecoder.Mode.ROBOT_36, true);
+                } else if (ch.label.contains("PD50")) {
+                    engine.setSstvManualMode(SstvDecoder.Mode.PD50, true);
+                } else if (ch.label.contains("VHF")) {
+                    engine.setSstvManualMode(SstvDecoder.Mode.PD120, true);
+                }
                 setImageMode(RadioEngine.ImageDecoderMode.SSTV);
             }
-            if ("image".equals(bankId)) {
+            if ("image".equals(bankId) || "sats".equals(bankId)) {
                 selectTab(TAB_IMAGE);
             }
         } else if ("meters".equals(bankId)) {
@@ -2018,6 +2095,21 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         mainHandler.post(() -> {
             radioImageView.updateFrame(pixels, width, height, currentLine);
             imageStatusTv.setText(modeLabel + "  •  Line " + currentLine + " / " + height);
+        });
+    }
+
+    @Override
+    public void onConstellation(float[] iPts, float[] qPts, int count, float snrDb, boolean locked) {
+        mainHandler.post(() -> {
+            constellationView.update(iPts, qPts, count, snrDb, locked);
+            if (engine.isRecordingIq()) {
+                double mb = engine.getRecordedBytes() / (1024.0 * 1024.0);
+                imageStatusTv.setText(String.format("⏺ REC SAT IQ: %.1f MB (%ds) • QPSK SNR %.1f dB",
+                        mb, engine.getRecordedSeconds(), snrDb));
+            } else if (engine.getImageMode() == RadioEngine.ImageDecoderMode.LRPT) {
+                imageStatusTv.setText(String.format("Meteor LRPT • %s (SNR %.1f dB) • Tap ⏺ REC IQ to capture pass",
+                        locked ? "QPSK LOCKED" : "SEARCHING", snrDb));
+            }
         });
     }
 

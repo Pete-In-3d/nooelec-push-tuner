@@ -10,6 +10,7 @@ public final class AntennaAdvisor {
     public enum AntennaKind {
         HF_LONG_WIRE,
         TELESCOPIC_WHIP,
+        SAT_V_DIPOLE_137,
         UHF_HELICAL_COIL,
         SHORT_STUBBY_WHIP
     }
@@ -90,6 +91,24 @@ public final class AntennaAdvisor {
             );
         }
 
+        if (freqHz >= 137_000_000L && freqHz <= 138_000_000L) {
+            // 137 MHz Weather Satellite Band (Meteor-M2-3 & Meteor-M2-4 LRPT: 137.9 / 137.1 MHz)
+            String callout = String.format("Telescopic Full 16.9\" (43 cm) HORIZONTAL  [Ideal 120° V-Dipole: 20.4\" / %.1f cm per leg]",
+                    quarterWaveCm);
+            return new Recommendation(
+                    AntennaKind.SAT_V_DIPOLE_137,
+                    "137 MHz Sat: Horizontal Whip / V-Dipole",
+                    "Meteor-M2-3 / M2-4 Weather Satellite Band (LRPT)",
+                    quarterWaveCm,
+                    TELESCOPIC_MAX_CM,
+                    1.0f,
+                    true,
+                    callout,
+                    "Hold telescopic whip HORIZONTAL (flat) pointing East-West — NEVER straight up (vertical whips have a blind spot directly overhead!)",
+                    "NOAA-15/18/19 were retired in 2025; Meteor-M2-3 & M2-4 on 137.9 / 137.1 MHz are the active daily Earth weather satellites! Step outdoors with clear sky. A simple 120° V-Dipole (two 20.4\" legs facing North) gives crisp full-pass imagery."
+            );
+        }
+
         if (freqHz < 320_000_000L) {
             // VHF / Low-UHF: CB (27 MHz), FM (88-108), Airband (118-137), ISS/2m (144-148), Marine (156), NOAA WX (162)
             double setCm = Math.max(TELESCOPIC_MIN_CM, Math.min(TELESCOPIC_MAX_CM, quarterWaveCm));
@@ -104,9 +123,9 @@ public final class AntennaAdvisor {
 
             String orient = "Vertical (straight up)";
             String place = "Stick the Nooelec magnetic base onto a metal baking sheet, window frame, or car roof to form a ground plane (+6 dB gain).";
-            if (freqHz >= 137_000_000L && freqHz <= 146_000_000L) {
-                orient = "Vertical (or tilt 45° toward sky for ISS SSTV / overhead passes)";
-                place = "Step outdoors with clear sky view for ISS 145.800 MHz SSTV photos or 144.390 MHz APRS packet text.";
+            if (freqHz >= 144_000_000L && freqHz <= 146_000_000L) {
+                orient = "Tilt 45° perpendicular to satellite track for ISS 145.800 SSTV / 145.825 APRS";
+                place = "Step outdoors with clear sky view during an overhead ISS pass (>20° elevation).";
             } else if (freqHz >= 118_000_000L && freqHz <= 137_000_000L) {
                 place = "Near an upper-floor window or outdoors gives crisp line-of-sight to aircraft 50+ miles away.";
             }
@@ -126,20 +145,30 @@ public final class AntennaAdvisor {
         }
 
         if (freqHz < 650_000_000L) {
-            // UHF 320-650 MHz: 433 ISM, 70cm Ham (446 MHz), GMRS/FRS (462 MHz)
+            // UHF 320-650 MHz: ISS UHF SSTV (437.550!), CubeSats (435-438), 70cm Ham (446), GMRS/FRS (462)
+            boolean isUhfSat = (freqHz >= 435_000_000L && freqHz <= 438_500_000L);
             String callout = String.format("Use Black Helical Coil  (or Telescopic at %.1f\" / %.1f cm)",
                     quarterWaveCm / 2.54, quarterWaveCm);
+            String band = isUhfSat
+                    ? "ISS UHF SSTV (437.550 Robot 36) & Amateur CubeSat Band"
+                    : "UHF Band (433 ISM / 70cm Ham / GMRS / FRS)";
+            String orient = isUhfSat
+                    ? "Tilt the Black Helical Coil 45° perpendicular to the satellite's sky arc (avoid pointing tip directly at satellite!)"
+                    : "Vertical (straight up) on the Nooelec magnetic SMA base";
+            String place = isUhfSat
+                    ? "Your Nooelec v5 Black Helical Coil is naturally resonant right at ~435–438 MHz! Step outdoors for an ISS pass and nudge Doppler +5k → 0 → -5k as it flies overhead."
+                    : "The coiled black mast in your Nooelec v5 bundle is pre-tuned for UHF (~433–470 MHz). Place the magnetic base on a metal surface for best range.";
             return new Recommendation(
                     AntennaKind.UHF_HELICAL_COIL,
                     "Black Helical Coil UHF Mast",
-                    "UHF Band (433 ISM / 70cm Ham / GMRS / FRS)",
+                    band,
                     quarterWaveCm,
                     quarterWaveCm,
                     0.45f,
                     false,
                     callout,
-                    "Vertical (straight up) on the Nooelec magnetic SMA base",
-                    "The coiled black mast in your Nooelec v5 bundle is pre-tuned for UHF (~433–470 MHz). Place the magnetic base on a metal surface for best range."
+                    orient,
+                    place
             );
         }
 

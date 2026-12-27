@@ -1,5 +1,6 @@
 package com.nooelec.pushtuner.audio;
 
+import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
@@ -8,6 +9,7 @@ import android.os.Process;
 import com.nooelec.pushtuner.decoders.AprsDecoder;
 import com.nooelec.pushtuner.decoders.AptDecoder;
 import com.nooelec.pushtuner.decoders.DecodedTextMessage;
+import com.nooelec.pushtuner.decoders.LrptConstellationMonitor;
 import com.nooelec.pushtuner.decoders.MorseDecoder;
 import com.nooelec.pushtuner.decoders.PocsagDecoder;
 import com.nooelec.pushtuner.decoders.RdsDecoder;
@@ -20,12 +22,13 @@ import com.nooelec.pushtuner.dsp.FastFft;
 import com.nooelec.pushtuner.dsp.SdrDemodulator;
 import com.nooelec.pushtuner.model.DemodMode;
 
+import java.io.IOException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Coordinates the live SDR reader thread, multi-mode audio DSP, 512-pt FFT spectrum,
- * real-time Text decoders (RDS, APRS, POCSAG, CW), Imagery decoders (SSTV, WEFAX, APT),
- * and the 900 MHz Utility Meter ERT SCM broadcast finder + auto-hopper.
+ * real-time Text decoders (RDS, APRS, POCSAG, CW), Imagery decoders (SSTV, Meteor LRPT, WEFAX, APT),
+ * satellite baseband IQ recording, and the 900 MHz Utility Meter ERT SCM broadcast finder.
  */
 public final class RadioEngine {
 
@@ -41,10 +44,10 @@ public final class RadioEngine {
     }
 
     public enum ImageDecoderMode {
-        WATERFALL("WATERFALL"),
-        SSTV("SSTV"),
+        SSTV("SAT SSTV"),
+        LRPT("METEOR LRPT"),
         WEFAX("HF WEFAX"),
-        APT("WX APT");
+        WATERFALL("WATERFALL");
 
         public final String label;
         ImageDecoderMode(String label) { this.label = label; }
@@ -58,6 +61,7 @@ public final class RadioEngine {
         void onRdsUpdate(String piHex, String stationName, String radioText, String ptyName);
         void onDecodedText(DecodedTextMessage msg);
         void onImageUpdate(int[] pixels, int width, int height, int currentLine, String modeLabel);
+        void onConstellation(float[] iPts, float[] qPts, int count, float snrDb, boolean locked);
         void onMeterReading(UtilityMeterDecoder.MeterReading reading);
     }
 
@@ -72,7 +76,9 @@ public final class RadioEngine {
     private final SstvDecoder sstvDecoder = new SstvDecoder();
     private final WefaxDecoder wefaxDecoder = new WefaxDecoder();
     private final AptDecoder aptDecoder = new AptDecoder();
+    private final LrptConstellationMonitor lrptMonitor = new LrptConstellationMonitor();
     private final UtilityMeterDecoder meterDecoder = new UtilityMeterDecoder();
+    private final IqRecorder iqRecorder = new IqRecorder();
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final StringBuilder morseAccum = new StringBuilder();
@@ -170,6 +176,17 @@ public final class RadioEngine {
         wefaxDecoder.setListener((pixels, w, h, line) -> emitImageThrottled(pixels, w, h, line, "HF WEFAX 120 LPM"));
         aptDecoder.setListener((pixels, w, h, line) -> emitImageThrottled(pixels, w, h, line, "WX APT 2400Hz"));
 
+        lrptMonitor.setListener((iPts, qPts, count, snrDb, locked) -> {
+            long now = System.currentTimeMillis();
+            if (now - lastImageEmitMs >= 80L) {
+                lastImageEmitMs = now;
+                TelemetryListener l = listener;
+                if (l != null) {
+                    l.onConstellation(iPts, qPts, count, snrDb, locked);
+                }
+            }
+        });
+
         meterDecoder.setListener(reading -> {
             TelemetryListener l = listener;
             if (l != null) {
@@ -189,6 +206,30 @@ public final class RadioEngine {
                 pocsagDecoder.processDiscrimSample(sample);
             }
         });
+    }
+
+    public void setLrptSymbolRate(double symRate) {
+        lrptMonitor.setSymbolRate(symRate);
+    }
+
+    public boolean isRecordingIq() {
+        return iqRecorder.isRecording();
+    }
+
+    public String startIqRecording(Context ctx) throws IOException {
+        return iqRecorder.start(ctx, currentFreqHz, Rtl2832Device.DEFAULT_SAMPLE_RATE);
+    }
+
+    public String stopIqRecording() {
+        return iqRecorder.stop();
+    }
+
+    public long getRecordedBytes() {
+        return iqRecorder.getBytesWritten();
+    }
+
+    public long getRecordedSeconds() {
+        return iqRecorder.getElapsedSeconds();
     }
 
     private void emitImageThrottled(int[] pixels, int w, int h, int line, String label) {
@@ -274,6 +315,7 @@ public final class RadioEngine {
     public synchronized void stop() {
         seeking = false;
         meterAutoHop = false;
+        iqRecorder.stop();
         running.set(false);
         SdrSource src = activeSource;
         activeSource = null;
@@ -383,17 +425,25 @@ public final class RadioEngine {
                     break;
                 }
 
-                // 1. Utility Meter ERT SCM OOK detector on raw 960 kSPS I/Q whenever in 900-930 MHz
+                // 0. Satellite Raw Baseband I/Q Recording (for SatDump Meteor LRPT passes)
+                if (iqRecorder.isRecording()) {
+                    iqRecorder.writeChunk(iqBuf, nRead);
+                }
+
+                // 1. Utility Meter ERT SCM OOK & Meteor-M LRPT QPSK Monitor on raw 960 kSPS I/Q
                 long cf = currentFreqHz;
                 if (meterScannerActive || (cf >= 900_000_000L && cf <= 930_000_000L)) {
                     meterDecoder.processIq(iqBuf, nRead, cf);
+                }
+                if (imageMode == ImageDecoderMode.LRPT && !seeking) {
+                    lrptMonitor.processIq(iqBuf, nRead);
                 }
 
                 // 2. Audio DSP demodulation (960 kSPS -> 48 kHz PCM; also drives RDS & POCSAG baseband taps)
                 int audioSamples = demodulator.processIq(iqBuf, nRead);
                 short[] pcm = demodulator.getPcmBuffer();
 
-                if (audioTrack != null && audioSamples > 0 && !seeking && !meterAutoHop) {
+                if (audioTrack != null && audioSamples > 0 && !seeking && !meterAutoHop && imageMode != ImageDecoderMode.LRPT) {
                     audioTrack.write(pcm, 0, audioSamples);
                 }
 
@@ -407,14 +457,12 @@ public final class RadioEngine {
                         morseDecoder.processAudioSamples(pcm, audioSamples);
                     }
 
-                    // 4. Audio-rate Imagery Decoders (SSTV, HF WEFAX, APT)
+                    // 4. Audio-rate Imagery Decoders (SSTV, HF WEFAX)
                     ImageDecoderMode im = this.imageMode;
                     if (im == ImageDecoderMode.SSTV) {
                         sstvDecoder.processAudioSamples(pcm, audioSamples);
                     } else if (im == ImageDecoderMode.WEFAX) {
                         wefaxDecoder.processAudioSamples(pcm, audioSamples);
-                    } else if (im == ImageDecoderMode.APT) {
-                        aptDecoder.processAudioSamples(pcm, audioSamples);
                     }
                 }
 

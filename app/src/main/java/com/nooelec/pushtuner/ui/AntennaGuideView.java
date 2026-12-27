@@ -174,7 +174,9 @@ public final class AntennaGuideView extends View {
         }
 
         // Draw the specific recommended antenna geometry
-        if (rec.kind == AntennaAdvisor.AntennaKind.UHF_HELICAL_COIL) {
+        if (rec.kind == AntennaAdvisor.AntennaKind.SAT_V_DIPOLE_137) {
+            drawSatVDipoleAntenna(canvas, cx, mountTopY, w);
+        } else if (rec.kind == AntennaAdvisor.AntennaKind.UHF_HELICAL_COIL) {
             drawHelicalCoilAntenna(canvas, cx, mountTopY, topY);
         } else if (rec.kind == AntennaAdvisor.AntennaKind.SHORT_STUBBY_WHIP) {
             drawShortStubbyAntenna(canvas, cx, mountTopY, topY);
@@ -283,5 +285,32 @@ public final class AntennaGuideView extends View {
         oval.set(cx - halfW, topY, cx + halfW, bottomY);
         canvas.drawRoundRect(oval, halfW, halfW, stubPaint);
         canvas.drawRoundRect(oval, halfW, halfW, dimPaint);
+    }
+
+    private void drawSatVDipoleAntenna(Canvas canvas, float cx, float mountTopY, int w) {
+        // Horizontal 120-degree V-Dipole / Horizontal Whip mounted above mast for overhead sky reception
+        float apexY = mountTopY - UiHelpers.dp(getContext(), 48);
+        Paint mastPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        mastPaint.setColor(0xFF475569);
+        mastPaint.setStrokeWidth(UiHelpers.dp(getContext(), 5f));
+        canvas.drawLine(cx, mountTopY, cx, apexY, mastPaint);
+
+        // Two 120-degree V-dipole legs angled 60 deg from center (horizontal plane toward sky)
+        float legLen = Math.min(w * 0.25f, UiHelpers.dp(getContext(), 86));
+        float dx = (float) (legLen * Math.sin(Math.toRadians(60)));
+        float dy = (float) (legLen * Math.cos(Math.toRadians(60)));
+        Paint legPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        legPaint.setColor(0xFFD8E6F5);
+        legPaint.setStrokeWidth(UiHelpers.dp(getContext(), 4.2f));
+        legPaint.setStrokeCap(Paint.Cap.ROUND);
+        canvas.drawLine(cx, apexY, cx - dx, apexY - dy, legPaint);
+        canvas.drawLine(cx, apexY, cx + dx, apexY - dy, legPaint);
+
+        // Angle arc showing 120 deg
+        oval.set(cx - UiHelpers.dp(getContext(), 22), apexY - UiHelpers.dp(getContext(), 22),
+                cx + UiHelpers.dp(getContext(), 22), apexY + UiHelpers.dp(getContext(), 22));
+        canvas.drawArc(oval, -150, 120, false, dimPaint);
+        canvas.drawText("120° SKY", cx - UiHelpers.dp(getContext(), 24), apexY - UiHelpers.dp(getContext(), 26), textAmberPaint);
+        canvas.drawCircle(cx, apexY, UiHelpers.dp(getContext(), 5f), brassPaint);
     }
 }

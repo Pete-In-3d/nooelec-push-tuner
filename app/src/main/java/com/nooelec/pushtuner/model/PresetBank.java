@@ -37,12 +37,12 @@ public final class PresetBank {
         List<PresetChannel> favs = new ArrayList<>();
         favs.add(new PresetChannel("NOAA WX 7",   162_550_000L, DemodMode.NFM, 25_000L));
         favs.add(new PresetChannel("FM 101.1 RDS",101_100_000L, DemodMode.WFM, 200_000L));
-        favs.add(new PresetChannel("ISS SSTV",    145_800_000L, DemodMode.NFM, 5_000L));
+        favs.add(new PresetChannel("ISS SSTV UHF",437_550_000L, DemodMode.NFM, 2_500L));
+        favs.add(new PresetChannel("METEOR 137.9",137_900_000L, DemodMode.NFM, 5_000L));
         favs.add(new PresetChannel("APRS TEXT",   144_390_000L, DemodMode.NFM, 5_000L));
         favs.add(new PresetChannel("WEFAX 8.68",    8_682_000L, DemodMode.USB, 1_000L));
         favs.add(new PresetChannel("METERS 912",  912_600_000L, DemodMode.AM,  100_000L));
         favs.add(new PresetChannel("AIR GUARD",   121_500_000L, DemodMode.AM,  25_000L));
-        favs.add(new PresetChannel("UNICOM",      122_800_000L, DemodMode.AM,  25_000L));
         favs.add(new PresetChannel("2M CALL",     146_520_000L, DemodMode.NFM, 5_000L));
         favs.add(new PresetChannel("MARINE 16",   156_800_000L, DemodMode.NFM, 25_000L));
         favs.add(new PresetChannel("GMRS CH 1",   462_562_500L, DemodMode.NFM, 12_500L));
@@ -50,10 +50,29 @@ public final class PresetBank {
         banks.add(new PresetBank("favs", "FAVS", "Favorites (Hold Any Button to Save)",
                 DemodMode.WFM, 200_000L, 100_000L, 1_750_000_000L, favs));
 
-        // 2. Imagery (SSTV + HF WEFAX + Weather Sat)
+        // 2. Active 2026 Imaging & Data Satellites (ISS, Meteor-M2-3/M2-4, CubeSats)
+        List<PresetChannel> sats = new ArrayList<>();
+        sats.add(new PresetChannel("ISS SSTV UHF",437_550_000L, DemodMode.NFM, 2_500L));
+        sats.add(new PresetChannel("ISS SSTV VHF",145_800_000L, DemodMode.NFM, 2_500L));
+        sats.add(new PresetChannel("ISS APRS TXT",145_825_000L, DemodMode.NFM, 2_500L));
+        sats.add(new PresetChannel("ISS VOICE",   437_800_000L, DemodMode.NFM, 2_500L));
+        sats.add(new PresetChannel("METEOR 137.9",137_900_000L, DemodMode.NFM, 5_000L));
+        sats.add(new PresetChannel("METEOR 137.1",137_100_000L, DemodMode.NFM, 5_000L));
+        sats.add(new PresetChannel("RS-38S SSTV", 437_825_000L, DemodMode.NFM, 2_500L));
+        sats.add(new PresetChannel("RS18S SSTV",  437_350_000L, DemodMode.NFM, 2_500L));
+        sats.add(new PresetChannel("RS27S SSTV",  436_125_000L, DemodMode.NFM, 2_500L));
+        sats.add(new PresetChannel("JAMX01 SSTV", 435_175_000L, DemodMode.NFM, 2_500L));
+        sats.add(new PresetChannel("IO-86 PD50",  435_880_000L, DemodMode.NFM, 2_500L));
+        sats.add(new PresetChannel("APT LEGACY",  137_620_000L, DemodMode.NFM, 5_000L));
+        banks.add(new PresetBank("sats", "SATS", "2026 Active Imaging & Data Satellites",
+                DemodMode.NFM, 2_500L, 137_000_000L, 438_500_000L, sats));
+
+        // 3. Imagery (SSTV + HF WEFAX + Meteor LRPT)
         List<PresetChannel> img = new ArrayList<>();
-        img.add(new PresetChannel("ISS SSTV",     145_800_000L, DemodMode.NFM, 5_000L));
-        img.add(new PresetChannel("2M SSTV",      145_500_000L, DemodMode.NFM, 5_000L));
+        img.add(new PresetChannel("ISS SSTV UHF", 437_550_000L, DemodMode.NFM, 2_500L));
+        img.add(new PresetChannel("ISS SSTV VHF", 145_800_000L, DemodMode.NFM, 2_500L));
+        img.add(new PresetChannel("METEOR 137.9", 137_900_000L, DemodMode.NFM, 5_000L));
+        img.add(new PresetChannel("METEOR 137.1", 137_100_000L, DemodMode.NFM, 5_000L));
         img.add(new PresetChannel("20M SSTV",      14_230_000L, DemodMode.USB, 1_000L));
         img.add(new PresetChannel("40M SSTV",       7_171_000L, DemodMode.LSB, 1_000L));
         img.add(new PresetChannel("NMC FAX 4M",     4_346_000L, DemodMode.USB, 1_000L));
@@ -62,10 +81,8 @@ public final class PresetBank {
         img.add(new PresetChannel("NMC FAX 17M",   17_151_200L, DemodMode.USB, 1_000L));
         img.add(new PresetChannel("NMF FAX 6M",     6_340_500L, DemodMode.USB, 1_000L));
         img.add(new PresetChannel("NMF FAX 9M",     9_110_000L, DemodMode.USB, 1_000L));
-        img.add(new PresetChannel("NMG FAX 8M",     8_503_900L, DemodMode.USB, 1_000L));
-        img.add(new PresetChannel("WX SAT APT",   137_620_000L, DemodMode.NFM, 12_500L));
-        banks.add(new PresetBank("image", "IMAGERY", "SSTV Space Photos & USCG HF Weather Fax",
-                DemodMode.NFM, 5_000L, 4_000_000L, 150_000_000L, img));
+        banks.add(new PresetBank("image", "IMAGERY", "Satellite Photos, SSTV & HF Weather Fax",
+                DemodMode.NFM, 2_500L, 4_000_000L, 438_500_000L, img));
 
         // 3. Text & Data (APRS, RDS, POCSAG, CW)
         List<PresetChannel> txt = new ArrayList<>();
