@@ -1,0 +1,174 @@
+package com.nooelec.pushtuner.model;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Named bank of 12 push-button preset channels (e.g. FAVS, FM, NOAA WX, Airband, GMRS, Ham, Marine, HF).
+ */
+public final class PresetBank {
+    public final String id;
+    public final String shortName;
+    public final String fullName;
+    public final DemodMode defaultMode;
+    public final long defaultStepHz;
+    public final long minFreqHz;
+    public final long maxFreqHz;
+    public final List<PresetChannel> channels;
+
+    public PresetBank(String id, String shortName, String fullName,
+                      DemodMode defaultMode, long defaultStepHz,
+                      long minFreqHz, long maxFreqHz,
+                      List<PresetChannel> channels) {
+        this.id = id;
+        this.shortName = shortName;
+        this.fullName = fullName;
+        this.defaultMode = defaultMode;
+        this.defaultStepHz = defaultStepHz;
+        this.minFreqHz = minFreqHz;
+        this.maxFreqHz = maxFreqHz;
+        this.channels = new ArrayList<>(channels);
+    }
+
+    public static List<PresetBank> createDefaultBanks() {
+        List<PresetBank> banks = new ArrayList<>();
+
+        // 1. User Favorites (pre-populated with one-tap highlights across bands)
+        List<PresetChannel> favs = new ArrayList<>();
+        favs.add(new PresetChannel("NOAA WX 7",   162_550_000L, DemodMode.NFM, 25_000L));
+        favs.add(new PresetChannel("NOAA WX 1",   162_400_000L, DemodMode.NFM, 25_000L));
+        favs.add(new PresetChannel("FM 88.5",      88_500_000L, DemodMode.WFM, 200_000L));
+        favs.add(new PresetChannel("FM 95.5",      95_500_000L, DemodMode.WFM, 200_000L));
+        favs.add(new PresetChannel("FM 101.1",    101_100_000L, DemodMode.WFM, 200_000L));
+        favs.add(new PresetChannel("FM 104.3",    104_300_000L, DemodMode.WFM, 200_000L));
+        favs.add(new PresetChannel("AIR GUARD",   121_500_000L, DemodMode.AM,  25_000L));
+        favs.add(new PresetChannel("UNICOM",      122_800_000L, DemodMode.AM,  25_000L));
+        favs.add(new PresetChannel("2M CALL",     146_520_000L, DemodMode.NFM, 5_000L));
+        favs.add(new PresetChannel("MARINE 16",   156_800_000L, DemodMode.NFM, 25_000L));
+        favs.add(new PresetChannel("GMRS CH 1",   462_562_500L, DemodMode.NFM, 12_500L));
+        favs.add(new PresetChannel("WWV 10 MHz",   10_000_000L, DemodMode.AM,  5_000L));
+        banks.add(new PresetBank("favs", "FAVS", "Favorites (Hold Any Button to Save)",
+                DemodMode.WFM, 200_000L, 100_000L, 1_750_000_000L, favs));
+
+        // 2. Broadcast FM (US 88-108 MHz WFM, 200 kHz steps)
+        List<PresetChannel> fm = new ArrayList<>();
+        fm.add(new PresetChannel("FM 88.5",   88_500_000L, DemodMode.WFM, 200_000L));
+        fm.add(new PresetChannel("FM 90.1",   90_100_000L, DemodMode.WFM, 200_000L));
+        fm.add(new PresetChannel("FM 91.5",   91_500_000L, DemodMode.WFM, 200_000L));
+        fm.add(new PresetChannel("FM 93.3",   93_300_000L, DemodMode.WFM, 200_000L));
+        fm.add(new PresetChannel("FM 95.5",   95_500_000L, DemodMode.WFM, 200_000L));
+        fm.add(new PresetChannel("FM 97.1",   97_100_000L, DemodMode.WFM, 200_000L));
+        fm.add(new PresetChannel("FM 98.7",   98_700_000L, DemodMode.WFM, 200_000L));
+        fm.add(new PresetChannel("FM 100.3", 100_300_000L, DemodMode.WFM, 200_000L));
+        fm.add(new PresetChannel("FM 101.1", 101_100_000L, DemodMode.WFM, 200_000L));
+        fm.add(new PresetChannel("FM 102.7", 102_700_000L, DemodMode.WFM, 200_000L));
+        fm.add(new PresetChannel("FM 104.3", 104_300_000L, DemodMode.WFM, 200_000L));
+        fm.add(new PresetChannel("FM 106.7", 106_700_000L, DemodMode.WFM, 200_000L));
+        banks.add(new PresetBank("fm", "FM", "Broadcast FM (88–108 MHz)",
+                DemodMode.WFM, 200_000L, 87_500_000L, 108_000_000L, fm));
+
+        // 3. NOAA Weather Radio + MURS
+        List<PresetChannel> wx = new ArrayList<>();
+        wx.add(new PresetChannel("WX 1",     162_400_000L, DemodMode.NFM, 25_000L));
+        wx.add(new PresetChannel("WX 2",     162_425_000L, DemodMode.NFM, 25_000L));
+        wx.add(new PresetChannel("WX 3",     162_450_000L, DemodMode.NFM, 25_000L));
+        wx.add(new PresetChannel("WX 4",     162_475_000L, DemodMode.NFM, 25_000L));
+        wx.add(new PresetChannel("WX 5",     162_500_000L, DemodMode.NFM, 25_000L));
+        wx.add(new PresetChannel("WX 6",     162_525_000L, DemodMode.NFM, 25_000L));
+        wx.add(new PresetChannel("WX 7",     162_550_000L, DemodMode.NFM, 25_000L));
+        wx.add(new PresetChannel("MURS 1",   151_820_000L, DemodMode.NFM, 12_500L));
+        wx.add(new PresetChannel("MURS 2",   151_880_000L, DemodMode.NFM, 12_500L));
+        wx.add(new PresetChannel("MURS 3",   151_940_000L, DemodMode.NFM, 12_500L));
+        wx.add(new PresetChannel("MURS 4",   154_570_000L, DemodMode.NFM, 12_500L));
+        wx.add(new PresetChannel("MURS 5",   154_600_000L, DemodMode.NFM, 12_500L));
+        banks.add(new PresetBank("wx", "NOAA WX", "NOAA Weather & MURS",
+                DemodMode.NFM, 25_000L, 150_000_000L, 165_000_000L, wx));
+
+        // 4. Aviation / Airband (AM, 25 kHz)
+        List<PresetChannel> air = new ArrayList<>();
+        air.add(new PresetChannel("GUARD EMERG", 121_500_000L, DemodMode.AM, 25_000L));
+        air.add(new PresetChannel("GROUND",      121_900_000L, DemodMode.AM, 25_000L));
+        air.add(new PresetChannel("UNICOM 1",    122_700_000L, DemodMode.AM, 25_000L));
+        air.add(new PresetChannel("UNICOM 2",    122_800_000L, DemodMode.AM, 25_000L));
+        air.add(new PresetChannel("MULTICOM",    122_900_000L, DemodMode.AM, 25_000L));
+        air.add(new PresetChannel("CTAF",        122_950_000L, DemodMode.AM, 25_000L));
+        air.add(new PresetChannel("HELO A/A",    123_025_000L, DemodMode.AM, 25_000L));
+        air.add(new PresetChannel("AIR-TO-AIR",  123_450_000L, DemodMode.AM, 25_000L));
+        air.add(new PresetChannel("FSS",         122_200_000L, DemodMode.AM, 25_000L));
+        air.add(new PresetChannel("TOWER 1",     118_300_000L, DemodMode.AM, 25_000L));
+        air.add(new PresetChannel("APPROACH",    124_500_000L, DemodMode.AM, 25_000L));
+        air.add(new PresetChannel("ATIS",        128_000_000L, DemodMode.AM, 25_000L));
+        banks.add(new PresetBank("air", "AIR", "Aviation Airband (118–137 MHz AM)",
+                DemodMode.AM, 25_000L, 118_000_000L, 137_000_000L, air));
+
+        // 5. GMRS / FRS
+        List<PresetChannel> gmrs = new ArrayList<>();
+        gmrs.add(new PresetChannel("CH 1",   462_562_500L, DemodMode.NFM, 12_500L));
+        gmrs.add(new PresetChannel("CH 2",   462_587_500L, DemodMode.NFM, 12_500L));
+        gmrs.add(new PresetChannel("CH 3",   462_612_500L, DemodMode.NFM, 12_500L));
+        gmrs.add(new PresetChannel("CH 4",   462_637_500L, DemodMode.NFM, 12_500L));
+        gmrs.add(new PresetChannel("CH 5",   462_662_500L, DemodMode.NFM, 12_500L));
+        gmrs.add(new PresetChannel("CH 6",   462_687_500L, DemodMode.NFM, 12_500L));
+        gmrs.add(new PresetChannel("CH 7",   462_712_500L, DemodMode.NFM, 12_500L));
+        gmrs.add(new PresetChannel("CH 15",  462_550_000L, DemodMode.NFM, 12_500L));
+        gmrs.add(new PresetChannel("CH 16",  462_575_000L, DemodMode.NFM, 12_500L));
+        gmrs.add(new PresetChannel("CH 19",  462_650_000L, DemodMode.NFM, 12_500L));
+        gmrs.add(new PresetChannel("CH 20",  462_675_000L, DemodMode.NFM, 12_500L));
+        gmrs.add(new PresetChannel("CH 22",  462_725_000L, DemodMode.NFM, 12_500L));
+        banks.add(new PresetBank("gmrs", "GMRS", "GMRS / FRS Walkie-Talkie",
+                DemodMode.NFM, 12_500L, 462_500_000L, 467_800_000L, gmrs));
+
+        // 6. Amateur Radio (2m & 70cm)
+        List<PresetChannel> ham = new ArrayList<>();
+        ham.add(new PresetChannel("2M CALL",    146_520_000L, DemodMode.NFM, 5_000L));
+        ham.add(new PresetChannel("2M SIMPLEX", 146_550_000L, DemodMode.NFM, 5_000L));
+        ham.add(new PresetChannel("2M SIMP 2",  146_580_000L, DemodMode.NFM, 5_000L));
+        ham.add(new PresetChannel("APRS US",    144_390_000L, DemodMode.NFM, 5_000L));
+        ham.add(new PresetChannel("ISS VOICE",  145_800_000L, DemodMode.NFM, 5_000L));
+        ham.add(new PresetChannel("2M RPTR",    146_940_000L, DemodMode.NFM, 5_000L));
+        ham.add(new PresetChannel("70CM CALL",  446_000_000L, DemodMode.NFM, 12_500L));
+        ham.add(new PresetChannel("70CM SIMP",  446_025_000L, DemodMode.NFM, 12_500L));
+        ham.add(new PresetChannel("70CM SIMP2", 446_050_000L, DemodMode.NFM, 12_500L));
+        ham.add(new PresetChannel("70CM RPTR",  444_500_000L, DemodMode.NFM, 12_500L));
+        ham.add(new PresetChannel("6M CALL",     52_525_000L, DemodMode.NFM, 10_000L));
+        ham.add(new PresetChannel("1.25M CALL", 223_500_000L, DemodMode.NFM, 20_000L));
+        banks.add(new PresetBank("ham", "HAM", "Amateur Radio (2m / 70cm / 6m)",
+                DemodMode.NFM, 5_000L, 50_000_000L, 450_000_000L, ham));
+
+        // 7. Marine VHF
+        List<PresetChannel> mar = new ArrayList<>();
+        mar.add(new PresetChannel("CH 16 DIST", 156_800_000L, DemodMode.NFM, 25_000L));
+        mar.add(new PresetChannel("CH 09 CALL", 156_450_000L, DemodMode.NFM, 25_000L));
+        mar.add(new PresetChannel("CH 06 SAFE", 156_300_000L, DemodMode.NFM, 25_000L));
+        mar.add(new PresetChannel("CH 13 BRDG", 156_650_000L, DemodMode.NFM, 25_000L));
+        mar.add(new PresetChannel("CH 22A USCG",157_100_000L, DemodMode.NFM, 25_000L));
+        mar.add(new PresetChannel("CH 68 NONC", 156_425_000L, DemodMode.NFM, 25_000L));
+        mar.add(new PresetChannel("CH 69 NONC", 156_475_000L, DemodMode.NFM, 25_000L));
+        mar.add(new PresetChannel("CH 71 NONC", 156_575_000L, DemodMode.NFM, 25_000L));
+        mar.add(new PresetChannel("CH 72 SHIP", 156_625_000L, DemodMode.NFM, 25_000L));
+        mar.add(new PresetChannel("CH 12 PORT", 156_600_000L, DemodMode.NFM, 25_000L));
+        mar.add(new PresetChannel("CH 14 PORT", 156_700_000L, DemodMode.NFM, 25_000L));
+        mar.add(new PresetChannel("AIS 1",      161_975_000L, DemodMode.NFM, 25_000L));
+        banks.add(new PresetBank("marine", "MARINE", "Marine VHF (156–162 MHz)",
+                DemodMode.NFM, 25_000L, 156_000_000L, 162_550_000L, mar));
+
+        // 8. HF / Shortwave / CB / AM (NESDR SMArt v5 Direct Sampling Q-branch < 24 MHz)
+        List<PresetChannel> hf = new ArrayList<>();
+        hf.add(new PresetChannel("WWV 5 MHz",    5_000_000L, DemodMode.AM,  5_000L));
+        hf.add(new PresetChannel("WWV 10 MHz",  10_000_000L, DemodMode.AM,  5_000L));
+        hf.add(new PresetChannel("WWV 15 MHz",  15_000_000L, DemodMode.AM,  5_000L));
+        hf.add(new PresetChannel("CHU 7.85",     7_850_000L, DemodMode.USB, 1_000L));
+        hf.add(new PresetChannel("AM 880 kHz",     880_000L, DemodMode.AM, 10_000L));
+        hf.add(new PresetChannel("AM 1010 kHz",  1_010_000L, DemodMode.AM, 10_000L));
+        hf.add(new PresetChannel("40M LSB",      7_200_000L, DemodMode.LSB, 1_000L));
+        hf.add(new PresetChannel("20M USB",     14_300_000L, DemodMode.USB, 1_000L));
+        hf.add(new PresetChannel("10M CALL",    28_400_000L, DemodMode.USB, 1_000L));
+        hf.add(new PresetChannel("CB CH 9",     27_065_000L, DemodMode.AM, 10_000L));
+        hf.add(new PresetChannel("CB CH 19",    27_185_000L, DemodMode.AM, 10_000L));
+        hf.add(new PresetChannel("CB CH 6",     27_025_000L, DemodMode.AM, 10_000L));
+        banks.add(new PresetBank("hf", "HF/CB", "HF Direct-Sample, AM & CB",
+                DemodMode.AM, 5_000L, 100_000L, 30_000_000L, hf));
+
+        return banks;
+    }
+}

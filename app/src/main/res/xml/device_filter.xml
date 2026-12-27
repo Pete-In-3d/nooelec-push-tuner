@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Nooelec NESDR SMArt v4 / v5, Mini 2+, RTL-SDR Blog, Generic RTL2832U OEM -->
+    <usb-device vendor-id="3034" product-id="10296" /> <!-- 0x0bda:0x2838 -->
+    <usb-device vendor-id="3034" product-id="10290" /> <!-- 0x0bda:0x2832 -->
+    <!-- Additional RTL2832U-based dongles -->
+    <usb-device vendor-id="3277" product-id="169" />   <!-- 0x0ccd:0x00a9 -->
+    <usb-device vendor-id="3277" product-id="215" />   <!-- 0x0ccd:0x00d7 -->
+    <usb-device vendor-id="5620" product-id="305" />   <!-- 0x15f4:0x0131 -->
+    <usb-device vendor-id="7040" product-id="54163" /> <!-- 0x1b80:0xd393 -->
+    <usb-device vendor-id="7449" product-id="4353" />  <!-- 0x1d19:0x1101 -->
+    <usb-device vendor-id="8013" product-id="47107" /> <!-- 0x1f4d:0xb803 -->
+</resources>

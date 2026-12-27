@@ -1,0 +1,20 @@
+GNU GENERAL PUBLIC LICENSE
+Version 3, 29 June 2007
+
+Copyright (C) 2026 Nooelec Push Tuner Contributors
+Portions of the RTL2832U / R820T2 USB register protocol are ported from
+Osmocom rtl-sdr (GPLv2-or-later):
+  - librtlsdr.c: Copyright (C) 2012-2014 Steve Markgraf, 2012 Dimitri Stolnikov
+  - tuner_r82xx.c: Copyright (C) 2013 Mauro Carvalho Chehab, 2013 Steve Markgraf
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License for more details.
+
+See <https://www.gnu.org/licenses/>.
