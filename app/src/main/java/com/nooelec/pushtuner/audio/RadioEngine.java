@@ -102,6 +102,9 @@ public final class RadioEngine {
     private volatile long seekMinHz = 87_500_000L;
     private volatile long seekMaxHz = 108_000_000L;
     private volatile int seekStepsRemaining = 0;
+    private int seekSettleBlocks = 0;
+    private int seekHitStreak = 0;
+    private boolean seekSteppedFirst = false;
 
     // 902-928 MHz ISM hopping channels (~900 kHz steps cover full band at 960 kSPS)
     private static final long[] METER_HOP_FREQS = {
@@ -339,7 +342,10 @@ public final class RadioEngine {
         this.seekStepHz = Math.max(1_000L, stepHz);
         this.seekMinHz = minHz;
         this.seekMaxHz = maxHz;
-        this.seekStepsRemaining = 120;
+        this.seekStepsRemaining = 160;
+        this.seekSettleBlocks = 0;
+        this.seekHitStreak = 0;
+        this.seekSteppedFirst = false;
         this.seeking = true;
     }
 
@@ -355,7 +361,6 @@ public final class RadioEngine {
         AudioTrack audioTrack = createAudioTrack();
         byte[] iqBuf = new byte[USB_CHUNK_BYTES];
         long lastTelemetryMs = 0L;
-        long lastSeekStepMs = 0L;
         long lastMeterHopMs = 0L;
 
         try {
@@ -425,24 +430,40 @@ public final class RadioEngine {
                     fft.resetSmoothing();
                 }
 
-                // 6. Auto-Seek state machine
-                if (seeking && (now - lastSeekStepMs) >= 95L) {
-                    lastSeekStepMs = now;
-                    float sigDb = demodulator.getSignalDb();
-                    float threshold = Math.max(-75f, demodulator.getSquelchDb() + 3f);
-
-                    if (seekStepsRemaining < 120 && sigDb >= threshold) {
-                        seeking = false;
-                    } else if (seekStepsRemaining <= 0) {
-                        seeking = false;
+                // 6. Auto-Seek state machine with FFT Noise-Floor SNR rejection (prevents stopping on static!)
+                if (seeking) {
+                    if (!seekSteppedFirst) {
+                        // Immediately step off the current station before testing signals
+                        seekSteppedFirst = true;
+                        advanceSeekFrequency(src);
                     } else {
-                        seekStepsRemaining--;
-                        long nextFreq = currentFreqHz + (seekDirection * seekStepHz);
-                        if (nextFreq > seekMaxHz) nextFreq = seekMinHz;
-                        if (nextFreq < seekMinHz) nextFreq = seekMaxHz;
-                        currentFreqHz = nextFreq;
-                        src.setCenterFrequency(nextFreq);
-                        fft.resetSmoothing();
+                        seekSettleBlocks++;
+                        // Discard first 4 USB buffers (~34 ms) after retune so PLL + USB FIFO flush cleanly
+                        if (seekSettleBlocks >= 5) {
+                            float[] seekSpec = fft.computeSpectrumDb(iqBuf, 0, nRead, SdrDemodulator.IQ_LUT);
+                            int halfChanBins = (currentMode == DemodMode.WFM) ? 28 : 5;
+                            float snrDb = FastFft.computeCenterSnrDb(seekSpec, halfChanBins);
+                            float sigDb = demodulator.getSignalDb();
+                            float minSnrDb = (currentMode == DemodMode.WFM) ? 10.5f : 11.5f;
+                            float squelchFloor = (demodulator.getSquelchDb() <= -98f)
+                                    ? -80f : (demodulator.getSquelchDb() + 3.0f);
+
+                            boolean strongRealSignal = (snrDb >= minSnrDb) && (sigDb >= squelchFloor);
+                            if (strongRealSignal) {
+                                seekHitStreak++;
+                                if (seekHitStreak >= 3) {
+                                    // Confirmed real carrier across 3 consecutive settled blocks (~25 ms)!
+                                    seeking = false;
+                                }
+                            } else if (seekSettleBlocks >= 9) {
+                                // Empty static -> move immediately to next channel
+                                if (seekStepsRemaining <= 0) {
+                                    seeking = false;
+                                } else {
+                                    advanceSeekFrequency(src);
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -479,6 +500,19 @@ public final class RadioEngine {
                 } catch (Throwable ignored) {}
             }
         }
+    }
+
+    private void advanceSeekFrequency(SdrSource src) {
+        seekStepsRemaining--;
+        seekSettleBlocks = 0;
+        seekHitStreak = 0;
+        long nextFreq = currentFreqHz + (seekDirection * seekStepHz);
+        if (nextFreq > seekMaxHz) nextFreq = seekMinHz;
+        if (nextFreq < seekMinHz) nextFreq = seekMaxHz;
+        currentFreqHz = nextFreq;
+        demodulator.resetSignalMeter();
+        fft.resetSmoothing();
+        src.setCenterFrequency(nextFreq);
     }
 
     private static AudioTrack createAudioTrack() {

@@ -127,6 +127,18 @@ public final class SdrUnitTestSuite {
         }
         float[] spec = new FastFft(n).computeSpectrumDb(iq, 0, iq.length, SdrDemodulator.IQ_LUT);
         assertTrue("FFT detects +120 kHz tone at bin 320", Math.abs(FastFft.findPeakBin(spec) - 320) <= 1);
+
+        // Auto-Seek static rejection: loud wideband static must report low SNR (< 8 dB)
+        float[] staticSpec = new float[n];
+        java.util.Random rng = new java.util.Random(42);
+        for (int i = 0; i < n; i++) staticSpec[i] = -38f + (rng.nextFloat() * 4f - 2f);
+        float staticSnr = FastFft.computeCenterSnrDb(staticSpec, 28);
+        assertTrue("Seek SNR rejects loud static (snr=" + staticSnr + " dB < 8 dB)", staticSnr < 8.0f);
+
+        // Real carrier centered in passband must report strong SNR (> 18 dB)
+        for (int i = 250; i <= 262; i++) staticSpec[i] = -14f;
+        float carrierSnr = FastFft.computeCenterSnrDb(staticSpec, 28);
+        assertTrue("Seek SNR locks onto real carrier (snr=" + carrierSnr + " dB > 18 dB)", carrierSnr > 18.0f);
     }
 
     private static void testWfmDemodulator() {

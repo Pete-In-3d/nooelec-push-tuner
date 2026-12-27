@@ -164,6 +164,11 @@ public final class SdrDemodulator {
         return squelchOpen;
     }
 
+    public void resetSignalMeter() {
+        signalDb = -95f;
+        squelchOpen = false;
+    }
+
     public void resetFilterState() {
         prevI = 1f;
         prevQ = 0f;

@@ -145,4 +145,45 @@ public final class FastFft {
         }
         return bestIdx;
     }
+
+    /**
+     * Measures how far the tuned center channel sticks above the local RF noise floor (dB).
+     * Pure static/noise has SNR ~1-4 dB regardless of AGC gain; real radio carriers have +10 to +40 dB.
+     *
+     * @param spectrumDb    DC-centered FFT bins (center = length/2)
+     * @param halfChanBins  Number of FFT bins on each side of DC belonging to the tuned channel
+     */
+    public static float computeCenterSnrDb(float[] spectrumDb, int halfChanBins) {
+        if (spectrumDb == null || spectrumDb.length < 16) return 0f;
+        int len = spectrumDb.length;
+        int center = len / 2;
+        int lo = Math.max(0, center - halfChanBins);
+        int hi = Math.min(len - 1, center + halfChanBins);
+
+        // Estimate noise floor using median of bins outside the tuned channel (ignore edge rolloff)
+        int margin = len / 16;
+        float[] outer = new float[len];
+        int outerCount = 0;
+        for (int i = margin; i < len - margin; i++) {
+            if (i < lo - 4 || i > hi + 4) {
+                outer[outerCount++] = spectrumDb[i];
+            }
+        }
+        if (outerCount < 8) return 0f;
+        java.util.Arrays.sort(outer, 0, outerCount);
+        float noiseFloorDb = outer[outerCount / 2];
+
+        // Compute top-3 average inside tuned channel (rejects single-bin DC spur)
+        float max1 = -120f, max2 = -120f, max3 = -120f;
+        for (int i = lo; i <= hi; i++) {
+            // Skip exact center DC bin when narrowband to avoid RTL-SDR DC spike false locks
+            if (halfChanBins >= 3 && i == center) continue;
+            float v = spectrumDb[i];
+            if (v > max1) { max3 = max2; max2 = max1; max1 = v; }
+            else if (v > max2) { max3 = max2; max2 = v; }
+            else if (v > max3) { max3 = v; }
+        }
+        float channelPeakDb = (max1 + max2 + max3) / 3.0f;
+        return Math.max(0f, channelPeakDb - noiseFloorDb);
+    }
 }

@@ -28,10 +28,16 @@ public final class WaterfallView extends View {
     private final Rect dstRect = new Rect();
 
     private SpectrumView.OnFrequencyOffsetSelected offsetListener;
+    private SpectrumView.OnFrequencyDragged dragListener;
     private int sampleRateHz = 960_000;
+    private float touchDownX = 0f;
+    private float lastTouchX = 0f;
+    private boolean dragging = false;
+    private final float dragSlopPx;
 
     public WaterfallView(Context context) {
         super(context);
+        this.dragSlopPx = UiHelpers.dp(context, 8f);
         buildPalette();
         for (int i = 0; i < pixels.length; i++) pixels[i] = 0xFF090D14;
         bitmap.setPixels(pixels, 0, WF_WIDTH, 0, 0, WF_WIDTH, WF_HEIGHT);
@@ -73,6 +79,10 @@ public final class WaterfallView extends View {
         this.offsetListener = listener;
     }
 
+    public void setOnFrequencyDragged(SpectrumView.OnFrequencyDragged listener) {
+        this.dragListener = listener;
+    }
+
     public void pushSpectrumRow(float[] binsDb, int sampleRateHz) {
         if (binsDb == null || binsDb.length < 2) return;
         this.sampleRateHz = sampleRateHz;
@@ -112,9 +122,37 @@ public final class WaterfallView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (event.getAction() == MotionEvent.ACTION_UP && getWidth() > 0 && offsetListener != null) {
-            float norm = (event.getX() / getWidth()) - 0.5f;
-            offsetListener.onOffsetSelected(Math.round(norm * sampleRateHz));
+        int w = getWidth();
+        if (w <= 0) return true;
+        int action = event.getAction();
+        if (action == MotionEvent.ACTION_DOWN) {
+            touchDownX = event.getX();
+            lastTouchX = touchDownX;
+            dragging = false;
+            return true;
+        } else if (action == MotionEvent.ACTION_MOVE) {
+            float x = event.getX();
+            if (!dragging && Math.abs(x - touchDownX) > dragSlopPx) {
+                dragging = true;
+                lastTouchX = x;
+            }
+            if (dragging && dragListener != null) {
+                float dx = x - lastTouchX;
+                if (Math.abs(dx) >= 2f) {
+                    lastTouchX = x;
+                    long deltaHz = -Math.round((dx / (double) w) * sampleRateHz);
+                    if (deltaHz != 0L) {
+                        dragListener.onFrequencyDragged(deltaHz);
+                    }
+                }
+            }
+            return true;
+        } else if (action == MotionEvent.ACTION_UP) {
+            if (!dragging && offsetListener != null) {
+                float norm = (event.getX() / w) - 0.5f;
+                offsetListener.onOffsetSelected(Math.round(norm * sampleRateHz));
+            }
+            dragging = false;
             return true;
         }
         return true;

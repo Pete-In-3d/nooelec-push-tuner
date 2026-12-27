@@ -552,7 +552,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         int pad = UiHelpers.dp(this, 10);
         card.setPadding(pad, UiHelpers.dp(this, 8), pad, UiHelpers.dp(this, 8));
 
-        // Frequency readout row + RF path badge
+        // Frequency readout row (tap for keypad, OR drag left/right to fine-tune like a VFO dial!)
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -560,10 +560,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         LinearLayout freqRow = new LinearLayout(this);
         freqRow.setOrientation(LinearLayout.HORIZONTAL);
         freqRow.setGravity(Gravity.BOTTOM);
-        freqRow.setOnClickListener(v -> {
-            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-            openKeypad();
-        });
+        attachFrequencyDisplayDragTuner(freqRow);
 
         freqDisplay = new TextView(this);
         freqDisplay.setText("101.100");
@@ -608,7 +605,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         card.addView(antennaQuickChip, antLp);
 
         subInfoDisplay = new TextView(this);
-        subInfoDisplay.setText("Tap frequency for keypad • Hold preset to save");
+        subInfoDisplay.setText("◀ Drag frequency or spectrum to fine-tune • Tap for keypad ▶");
         subInfoDisplay.setTextColor(UiHelpers.TEXT_SECONDARY);
         subInfoDisplay.setTextSize(10.5f);
         subInfoDisplay.setSingleLine(true);
@@ -689,13 +686,14 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
 
-        // Compact live RF Mini-Spectrum
+        // Compact live RF Mini-Spectrum (tap peak to jump, drag left/right to smoothly fine-tune!)
         spectrumView = new SpectrumView(this);
         spectrumView.setOnFrequencyOffsetSelected(deltaHz -> {
             spectrumView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             long snapped = Math.round((currentFreqHz + deltaHz) / (double) currentStepHz) * currentStepHz;
             tuneTo(snapped, currentMode, currentStepHz);
         });
+        spectrumView.setOnFrequencyDragged(deltaHz -> fineTuneByDelta(spectrumView, deltaHz));
         LinearLayout.LayoutParams specLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this, 62));
         specLp.bottomMargin = UiHelpers.dp(this, 6);
@@ -929,6 +927,7 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
             long snapped = Math.round((currentFreqHz + deltaHz) / (double) currentStepHz) * currentStepHz;
             tuneTo(snapped, currentMode, currentStepHz);
         });
+        waterfallView.setOnFrequencyDragged(deltaHz -> fineTuneByDelta(waterfallView, deltaHz));
         canvasHost.addView(radioImageView);
         canvasHost.addView(waterfallView);
         container.addView(canvasHost, chLp);
@@ -1297,6 +1296,91 @@ public final class MainActivity extends Activity implements RadioEngine.Telemetr
             }
             return false;
         });
+    }
+
+    private long lastDragTuneHwMs = 0L;
+
+    /**
+     * Turns the big Frequency Readout into a silky VFO fine-tuning dial:
+     *  - Short tap (<10 dp): opens Direct Entry Keypad
+     *  - Drag left/right: fine-tunes smoothly in fine increments with haptic ticks!
+     */
+    private void attachFrequencyDisplayDragTuner(View target) {
+        final float slopPx = UiHelpers.dp(this, 10f);
+        final float pxPerNotch = UiHelpers.dp(this, 11f);
+        final float[] state = new float[3]; // [0]=downX, [1]=accumDx, [2]=dragging(0/1)
+
+        target.setOnTouchListener((v, event) -> {
+            int action = event.getAction();
+            if (action == MotionEvent.ACTION_DOWN) {
+                state[0] = event.getX();
+                state[1] = 0f;
+                state[2] = 0f;
+                return true;
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                float x = event.getX();
+                float totalDx = x - state[0];
+                if (state[2] == 0f && Math.abs(totalDx) > slopPx) {
+                    state[2] = 1f;
+                    state[0] = x;
+                    state[1] = 0f;
+                    subInfoDisplay.setText("FINE TUNING  (Step: " + PresetChannel.formatStep(getFineTuneStepHz()) + ")");
+                }
+                if (state[2] == 1f) {
+                    float dx = x - state[0];
+                    state[0] = x;
+                    state[1] += dx;
+                    int notches = (int) (state[1] / pxPerNotch);
+                    if (notches != 0) {
+                        state[1] -= notches * pxPerNotch;
+                        long fineStep = getFineTuneStepHz();
+                        fineTuneByDelta(v, notches * fineStep);
+                    }
+                }
+                return true;
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                if (state[2] == 0f && action == MotionEvent.ACTION_UP) {
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    openKeypad();
+                } else if (state[2] == 1f) {
+                    // Final exact commit to hardware & storage when finger lifts
+                    engine.tune(currentFreqHz);
+                    store.saveTuningState(currentFreqHz, currentMode, currentStepHz, activeBankIndex);
+                    subInfoDisplay.setText("◀ Drag frequency or spectrum to fine-tune • Tap for keypad ▶");
+                }
+                state[2] = 0f;
+                return true;
+            }
+            return false;
+        });
+    }
+
+    private long getFineTuneStepHz() {
+        if (currentMode == DemodMode.USB || currentMode == DemodMode.LSB) return 200L;
+        if (currentMode == DemodMode.WFM) return 10_000L;
+        if (currentStepHz <= 5_000L) return 500L;
+        return Math.max(1_000L, currentStepHz / 10L);
+    }
+
+    private void fineTuneByDelta(View feedbackView, long deltaHz) {
+        if (deltaHz == 0L) return;
+        long next = Math.max(100_000L, Math.min(1_750_000_000L, currentFreqHz + deltaHz));
+        // Round cleanly to 100 Hz for neat display
+        next = Math.round(next / 100.0) * 100L;
+        if (next == currentFreqHz) return;
+        currentFreqHz = next;
+
+        long now = System.currentTimeMillis();
+        if (now - lastDragTuneHwMs >= 32L) {
+            lastDragTuneHwMs = now;
+            if (feedbackView != null) {
+                feedbackView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            }
+            engine.tune(currentFreqHz);
+        }
+        updateFrequencyHeader();
+        updateAntennaViews();
+        updatePresetHighlights();
     }
 
     // ==================== TAB & TUNING ACTIONS ====================

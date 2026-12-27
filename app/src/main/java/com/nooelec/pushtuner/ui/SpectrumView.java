@@ -20,6 +20,10 @@ public final class SpectrumView extends View {
         void onOffsetSelected(long deltaHz);
     }
 
+    public interface OnFrequencyDragged {
+        void onFrequencyDragged(long deltaHz);
+    }
+
     private static final float MIN_DB = -100f;
     private static final float MAX_DB = -10f;
 
@@ -37,9 +41,15 @@ public final class SpectrumView extends View {
     private float squelchDb = -65f;
     private int sampleRateHz = 960_000;
     private OnFrequencyOffsetSelected offsetListener;
+    private OnFrequencyDragged dragListener;
+    private float touchDownX = 0f;
+    private float lastTouchX = 0f;
+    private boolean dragging = false;
+    private final float dragSlopPx;
 
     public SpectrumView(Context context) {
         super(context);
+        this.dragSlopPx = UiHelpers.dp(context, 8f);
         bgPaint.setColor(0xFF0C121D);
 
         gridPaint.setColor(0xFF1D2A3D);
@@ -64,6 +74,10 @@ public final class SpectrumView extends View {
 
     public void setOnFrequencyOffsetSelected(OnFrequencyOffsetSelected listener) {
         this.offsetListener = listener;
+    }
+
+    public void setOnFrequencyDragged(OnFrequencyDragged listener) {
+        this.dragListener = listener;
     }
 
     public void updateSpectrum(float[] binsDb, float squelchDb, int sampleRateHz) {
@@ -141,7 +155,7 @@ public final class SpectrumView extends View {
         canvas.drawText("-" + halfKhz + "k", pad, textY, labelPaint);
         String rightLabel = "+" + halfKhz + "k";
         canvas.drawText(rightLabel, w - labelPaint.measureText(rightLabel) - pad, textY, labelPaint);
-        String tapHint = "TAP PEAK TO TUNE";
+        String tapHint = "DRAG TO FINE-TUNE • TAP PEAK";
         canvas.drawText(tapHint, (w - labelPaint.measureText(tapHint)) * 0.5f, pad + UiHelpers.dp(getContext(), 8), labelPaint);
     }
 
@@ -153,13 +167,39 @@ public final class SpectrumView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (event.getAction() == MotionEvent.ACTION_UP) {
-            int w = getWidth();
-            if (w > 0 && offsetListener != null) {
-                float norm = (event.getX() / w) - 0.5f; // -0.5 .. +0.5
+        int w = getWidth();
+        if (w <= 0) return true;
+        int action = event.getAction();
+        if (action == MotionEvent.ACTION_DOWN) {
+            touchDownX = event.getX();
+            lastTouchX = touchDownX;
+            dragging = false;
+            return true;
+        } else if (action == MotionEvent.ACTION_MOVE) {
+            float x = event.getX();
+            if (!dragging && Math.abs(x - touchDownX) > dragSlopPx) {
+                dragging = true;
+                lastTouchX = x;
+            }
+            if (dragging && dragListener != null) {
+                float dx = x - lastTouchX;
+                if (Math.abs(dx) >= 2f) {
+                    lastTouchX = x;
+                    // Dragging spectrum left pulls higher frequencies to the center line
+                    long deltaHz = -Math.round((dx / (double) w) * sampleRateHz);
+                    if (deltaHz != 0L) {
+                        dragListener.onFrequencyDragged(deltaHz);
+                    }
+                }
+            }
+            return true;
+        } else if (action == MotionEvent.ACTION_UP) {
+            if (!dragging && offsetListener != null) {
+                float norm = (event.getX() / w) - 0.5f;
                 long deltaHz = Math.round(norm * sampleRateHz);
                 offsetListener.onOffsetSelected(deltaHz);
             }
+            dragging = false;
             return true;
         }
         return true;

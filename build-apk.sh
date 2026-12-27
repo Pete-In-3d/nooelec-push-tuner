@@ -12,7 +12,7 @@ OBJ_DIR="$BUILD_DIR/obj"
 DEX_DIR="$BUILD_DIR/dex"
 RES_ZIP="$BUILD_DIR/res.zip"
 DIST_DIR="$PROJECT_DIR/dist"
-KEYSTORE="$BUILD_DIR/debug.keystore"
+KEYSTORE="$PROJECT_DIR/nooelec-signing.keystore"
 
 rm -rf "$BUILD_DIR"
 mkdir -p "$GEN_DIR" "$OBJ_DIR" "$DEX_DIR" "$DIST_DIR"
@@ -54,12 +54,14 @@ PY
 "$BUILD_TOOLS/zipalign" -f 4 "$BUILD_DIR/app-unaligned.apk" "$BUILD_DIR/app-aligned.apk"
 
 echo "[6/6] Signing APK with apksigner..."
-keytool -genkeypair -v \
-  -keystore "$KEYSTORE" \
-  -storepass android -keypass android \
-  -alias nooelec_tuner \
-  -keyalg RSA -keysize 2048 -validity 10000 \
-  -dname "CN=Nooelec Push Tuner,O=SDR,C=US" >/dev/null 2>&1
+if [ ! -f "$KEYSTORE" ]; then
+  keytool -genkeypair -v \
+    -keystore "$KEYSTORE" \
+    -storepass android -keypass android \
+    -alias nooelec_tuner \
+    -keyalg RSA -keysize 2048 -validity 10000 \
+    -dname "CN=Nooelec Push Tuner,O=SDR,C=US" >/dev/null 2>&1
+fi
 
 OUT_APK="$DIST_DIR/NooelecPushTuner.apk"
 "$BUILD_TOOLS/apksigner" sign \
